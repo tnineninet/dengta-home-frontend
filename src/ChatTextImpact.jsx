@@ -165,28 +165,39 @@ export default function ChatTextImpact({ rowRef, scopeKey = "", messageId, recen
     targetEl.classList?.remove?.("text-impact-bubble-burst", "text-impact-bubble-fall");
     void targetEl.offsetWidth;
     targetEl.classList?.add?.(className);
-    let timer = 0;
+    let cssTimer = 0;
     let canvasStop = null;
-    const cleanup = () => {
-      window.clearTimeout(timer);
-      targetEl.removeEventListener?.("animationend", cleanup);
+    let cancelled = false;
+    const clearBubbleCss = () => {
+      window.clearTimeout(cssTimer);
+      targetEl.removeEventListener?.("animationend", clearBubbleCss);
       targetEl.classList?.remove?.(className);
-      canvasStop?.();
     };
-    targetEl.addEventListener?.("animationend", cleanup, { once: true });
-    timer = window.setTimeout(cleanup, mode === "burst" ? 900 : 1400);
+    const cleanup = () => {
+      cancelled = true;
+      clearBubbleCss();
+      canvasStop?.();
+      canvasStop = null;
+    };
+    targetEl.addEventListener?.("animationend", clearBubbleCss, { once: true });
+    cssTimer = window.setTimeout(clearBubbleCss, mode === "burst" ? 900 : 1400);
     activeStop.current = cleanup;
 
     try {
       const glyphs = extractBubbleGlyphs(targetEl);
-      if (glyphs.length > 0) {
+      if (glyphs.length > 0 && !cancelled) {
         const { playTextImpact } = await import("./text-impact-player.js");
+        if (cancelled) return { started: false, reason: "cancelled" };
         const canvasResult = await playTextImpact(targetEl, {
           mode,
           target: mode === "burst" ? "none" : "floor",
           glyphs,
           scopeKey,
         });
+        if (cancelled) {
+          canvasResult?.stop?.();
+          return { started: false, reason: "cancelled" };
+        }
         if (canvasResult?.stop) canvasStop = canvasResult.stop;
       }
     } catch {

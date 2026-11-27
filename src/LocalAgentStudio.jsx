@@ -592,6 +592,11 @@ export default function LocalAgentStudio({
 
       {notice && <div className="las-banner" role="status">{notice}</div>}
       {error && <div className="las-banner is-error" role="alert">{error}</div>}
+      {!error && overview?.bridgeError && (
+        <div className="las-banner is-error" role="status">
+          本机桥接未连上（已切换端侧离线模式）：{overview.bridgeError}
+        </div>
+      )}
 
       {/* TAB 1: JIANYING + ADUDIR-OPEN + ONE-CLICK AUTH */}
       {activeTab === "editor" && (

@@ -142,9 +142,10 @@ export function createBuiltInNowPlaying({ scope, request, createAudio = url => n
   function neteaseUrlFresh(url) {
     const match = String(url || "").match(/\/(20\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\//);
     if (!match) return true;
+    // NetEase signed CDN timestamps use Asia/Shanghai (UTC+8).
     const issued = Date.UTC(
       Number(match[1]), Number(match[2]) - 1, Number(match[3]),
-      Number(match[4]), Number(match[5]), Number(match[6]),
+      Number(match[4]) - 8, Number(match[5]), Number(match[6]),
     );
     return Number.isFinite(issued) && Date.now() - issued < 15 * 60 * 1000;
   }
@@ -204,7 +205,6 @@ export function createBuiltInNowPlaying({ scope, request, createAudio = url => n
               previous.listeners = [];
               previous.audio.src = validated.url;
               previous.audio.muted = false;
-              previous.audio.ended = false;
               if ("currentTime" in previous.audio) previous.audio.currentTime = 0;
               if (typeof previous.audio.load === "function") previous.audio.load();
               next = candidate = attemptCandidate = attachEntry(previous.audio, song, scope.capture());

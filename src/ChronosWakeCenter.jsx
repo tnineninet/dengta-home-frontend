@@ -384,7 +384,12 @@ export default function ChronosWakeCenter({
             <span className="ch-badge ch-badge--soft">
               {liveClock.timezone} ({liveClock.utcOffset})
             </span>
-            {inQuiet ? (
+            {!state ? (
+              <span className="ch-badge ch-badge--warn">
+                <Clock size={12} />
+                {loading ? "正在同步服务器时钟…" : "服务器未连接（本地时间预览）"}
+              </span>
+            ) : inQuiet ? (
               <span className="ch-badge ch-badge--quiet">
                 <MoonStar size={12} />
                 静默免打扰中（{quietLabel}）

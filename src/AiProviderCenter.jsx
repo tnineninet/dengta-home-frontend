@@ -730,7 +730,12 @@ export default function AiProviderCenter({
       try {
         const data = await aiProviderRequest("/api/ai-providers/manage/test", {
           method: "POST",
-          body: providerPayload({ ...probeDraft, enabled: false, is_default: false }),
+          body: providerPayload({
+            ...probeDraft,
+            name: String(probeDraft.name || "").trim() || "临时探测接口",
+            enabled: false,
+            is_default: false,
+          }),
         });
         if (cancelled || autoCatalogRef.current?.signature !== signature) return;
         const models = Array.isArray(data.models)

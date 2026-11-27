@@ -58,7 +58,7 @@ import {
 } from "./netease-cookie.js";
 import "./music-studio.css";
 
-export default function MusicStudio({ onOpenSync, visualPreview = false }) {
+export default function MusicStudio({ onOpenSync, onLocalPlaybackChange, visualPreview = false }) {
   // 默认使用「直连扫码工作台」（首屏直接展示二维码/歌单，手机端永不白屏）；
   // 用户仍可随时一键切到「外置完整播放器」或浏览器打开。
   const [mode, setMode] = useState("direct"); // direct | external
@@ -87,6 +87,25 @@ export default function MusicStudio({ onOpenSync, visualPreview = false }) {
   const playSeqRef = useRef(0);
   const studioAudioRef = useRef(null);
   const consecutiveErrorRef = useRef(0);
+  const localPlaybackRef = useRef(onLocalPlaybackChange);
+  useEffect(() => {
+    localPlaybackRef.current = onLocalPlaybackChange;
+  }, [onLocalPlaybackChange]);
+
+  useEffect(() => {
+    return () => {
+      localPlaybackRef.current?.(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onOtherAudioPlay = (event) => {
+      if (event?.detail?.source === "music-studio") return;
+      studioAudioRef.current?.pause?.();
+    };
+    window.addEventListener("dengta:chat-music-play", onOtherAudioPlay);
+    return () => window.removeEventListener("dengta:chat-music-play", onOtherAudioPlay);
+  }, []);
 
   useEffect(() => {
     playQueueRef.current = playQueue;
@@ -755,9 +774,20 @@ export default function MusicStudio({ onOpenSync, visualPreview = false }) {
                       controls
                       autoPlay
                       playsInline
+                      onPlay={() => {
+                        localPlaybackRef.current?.(true);
+                        window.dispatchEvent(new CustomEvent("dengta:chat-music-play", {
+                          detail: { id: nowPlaying.id, source: "music-studio" },
+                        }));
+                      }}
                       onPlaying={() => { consecutiveErrorRef.current = 0; }}
-                      onEnded={() => void handlePlayAdjacent(1, { auto: true })}
+                      onPause={() => { localPlaybackRef.current?.(false); }}
+                      onEnded={() => {
+                        localPlaybackRef.current?.(false);
+                        void handlePlayAdjacent(1, { auto: true });
+                      }}
                       onError={() => {
+                        localPlaybackRef.current?.(false);
                         if (playQueueRef.current.tracks.length > 1 && consecutiveErrorRef.current < 3) {
                           consecutiveErrorRef.current += 1;
                           void handlePlayAdjacent(1, { auto: true });

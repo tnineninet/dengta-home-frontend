@@ -103,6 +103,7 @@ export default function MusicChatCard({ music, onPlaybackChange, onAudioRefresh 
     }
   }
 
+  const [instanceToken] = useState(() => Symbol("music-chat-card"));
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return undefined;
@@ -130,7 +131,7 @@ export default function MusicChatCard({ music, onPlaybackChange, onAudioRefresh 
     const onPlay = () => {
       setPlaying(true);
       playbackChangeRef.current?.(true);
-      eventBus.dispatchEvent?.(new CustomEvent(PLAY_EVENT, { detail: { id: music?.id } }));
+      eventBus.dispatchEvent?.(new CustomEvent(PLAY_EVENT, { detail: { id: music?.id, instanceToken } }));
     };
     const onPause = () => { setPlaying(false); playbackChangeRef.current?.(false); };
     const onEnded = () => {
@@ -167,16 +168,20 @@ export default function MusicChatCard({ music, onPlaybackChange, onAudioRefresh 
       audio.removeEventListener("ended", onEnded);
       audio.removeEventListener("error", onError);
       audio.pause();
+      playbackChangeRef.current?.(false);
     };
-  }, [music?.id, music?.title, music?.duration_seconds, audioUrl, positionKey]);
+  }, [music?.id, music?.title, music?.duration_seconds, audioUrl, positionKey, instanceToken]);
 
   useEffect(() => {
     const onOtherPlay = (event) => {
-      if (event.detail?.id !== music?.id) audioRef.current?.pause();
+      const otherToken = event.detail?.instanceToken;
+      if (otherToken ? otherToken !== instanceToken : event.detail?.id !== music?.id) {
+        audioRef.current?.pause();
+      }
     };
     eventBus.addEventListener?.(PLAY_EVENT, onOtherPlay);
     return () => eventBus.removeEventListener?.(PLAY_EVENT, onOtherPlay);
-  }, [music?.id]);
+  }, [music?.id, instanceToken]);
 
   if (!music?.id || !music?.title) return null;
 

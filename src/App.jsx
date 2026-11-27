@@ -3461,7 +3461,9 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     const refreshAndConsume = () => {
       if (document.visibilityState !== "visible") return;
       void refreshScreenGlanceState().then((state) => {
-        if (state?.pendingCapture) void consumeLatestScreenGlance();
+        if (state?.pendingCapture && !livePerceptionSnapshotRef.current?.screen_active) {
+          void consumeLatestScreenGlance();
+        }
       });
     };
     refreshAndConsume();
@@ -4866,8 +4868,8 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       return;
     }
     if (Capacitor.isNativePlatform()) {
-      const granted = await requestNativeMediaPermissions({ audio: true }).catch(() => null);
-      if (granted && granted.audio === false) {
+      const granted = await requestNativeMediaPermissions({ microphone: true }).catch(() => null);
+      if (granted && granted.microphoneGranted === false) {
         setVoiceFailure("麦克风权限未允许，请在手机系统应用权限中开启麦克风。");
         return;
       }
@@ -4932,6 +4934,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     if (voiceStateRef.current === VOICE_STATES.recording) {
       voicePointerHeldRef.current = false;
       voicePointerIdRef.current = null;
+      voiceLongPressArmedRef.current = false;
       setVoiceTapToSendMode(false);
       void finishVoiceCapture({ send: true });
       return;
@@ -4996,8 +4999,8 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     setVoiceMode(VOICE_STATES.requesting);
     try {
       if (Capacitor.isNativePlatform()) {
-        const perm = await requestNativeMediaPermissions({ audio: true }).catch(() => null);
-        if (perm && perm.audio === false) {
+        const perm = await requestNativeMediaPermissions({ microphone: true }).catch(() => null);
+        if (perm && perm.microphoneGranted === false) {
           throw new Error("麦克风权限未允许，请在手机系统设置中为灯塔开启麦克风权限。");
         }
       }
@@ -5058,6 +5061,9 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   }
 
   function endVoiceCapture(event) {
+    if (!voiceLongPressArmedRef.current) {
+      return;
+    }
     if (
       voicePointerIdRef.current !== null &&
       voicePointerIdRef.current !== event.pointerId
@@ -5067,6 +5073,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     event.preventDefault();
     voicePointerHeldRef.current = false;
     voicePointerIdRef.current = null;
+    voiceLongPressArmedRef.current = false;
     try {
       event.currentTarget.releasePointerCapture?.(event.pointerId);
     } catch {
@@ -5092,6 +5099,9 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   }
 
   function cancelVoicePointer(event) {
+    if (voiceTapToSendRef.current || !voiceLongPressArmedRef.current) {
+      return;
+    }
     if (
       voicePointerIdRef.current !== null &&
       voicePointerIdRef.current !== event.pointerId
@@ -5099,6 +5109,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       return;
     }
     event.preventDefault?.();
+    voiceLongPressArmedRef.current = false;
     try {
       event.currentTarget?.releasePointerCapture?.(event.pointerId);
     } catch {
@@ -6265,6 +6276,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     const options =
       arguments[0] && typeof arguments[0] === "object" ? arguments[0] : {};
     const preserveComposer = options?.preserveComposer === true;
+    const skipLiveVisuals = options?.skipLiveVisuals === true;
     const text = String(options?.text ?? message).trim();
     const turnContextDraftAtRequest = String(
       options?.turnContext ?? turnContextRef.current,
@@ -6367,7 +6379,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     let effectiveAttachmentStorageMode = attachmentStorageMode;
     const wakeWordTriggeredForTurn = pendingWakeWordTriggeredRef.current === true;
     pendingWakeWordTriggeredRef.current = false;
-    if (!preserveComposer && livePerceptionControllerRef.current?.collectTurnVisuals) {
+    if (!preserveComposer && !skipLiveVisuals && livePerceptionControllerRef.current?.collectTurnVisuals) {
       const remainingSlots = Math.max(0, 4 - attachmentsToSend.length);
       try {
         const liveVisuals = await Promise.race([
@@ -6724,10 +6736,21 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
           public_reasoning_summary: publicReasoningSummaryAtRequest,
           nursery_overhear_paused: (() => {
             try {
-              const scoped = window.localStorage.getItem(`dengta_nursery_overhear_enabled:${accountStorageScope || "guest"}`);
+              const scopeId =
+                settingsSaveScope(authSession.getSnapshot()) ||
+                accountStorageScope ||
+                "guest";
+              const scoped = window.localStorage.getItem(
+                `dengta_nursery_overhear_enabled:${scopeId}`,
+              );
               if (scoped === "0") return true;
               if (scoped === "1") return false;
-              return window.localStorage.getItem("dengta_nursery_overhear_enabled") === "0";
+              const fallbackScoped = window.localStorage.getItem(
+                `dengta_nursery_overhear_enabled:${accountStorageScope || "guest"}`,
+              );
+              if (fallbackScoped === "0") return true;
+              if (fallbackScoped === "1") return false;
+              return false;
             } catch {
               return false;
             }
@@ -9304,12 +9327,13 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
                   type="button"
                   aria-label={
                     voiceServiceAvailable
-                      ? "长按说话，松开发送"
-                      : "语音服务暂不可用"
+                      ? "轻点或长按说话，说完发送"
+                      : localSpeechListening
+                        ? "结束本机语音听写"
+                        : "点击开启本机语音听写"
                   }
-                  aria-pressed={voiceState === VOICE_STATES.recording}
+                  aria-pressed={voiceState === VOICE_STATES.recording || localSpeechListening}
                   disabled={
-                    !voiceServiceAvailable ||
                     isSending ||
                     isCompanionResponding ||
                     [VOICE_STATES.uploading, VOICE_STATES.thinking].includes(
@@ -9324,14 +9348,16 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
                   onKeyUp={handleVoiceKeyUp}
                 >
                   <span className="voice-mic-icon" aria-hidden="true">
-                    {voiceState === VOICE_STATES.recording ? "●" : "🎙"}
+                    {voiceState === VOICE_STATES.recording || localSpeechListening ? "●" : "🎙"}
                   </span>
                   <span>
                     {!voiceServiceAvailable
-                      ? "语音暂不可用"
+                      ? localSpeechListening
+                        ? "听写中 · 再点结束"
+                        : "本机语音听写"
                       : voiceState === VOICE_STATES.recording
-                        ? `松开发送 · ${(voiceElapsedMs / 1000).toFixed(1)} 秒`
-                        : VOICE_STATE_LABELS[voiceState] || "按住说话"}
+                        ? `再点或松开发送 · ${(voiceElapsedMs / 1000).toFixed(1)} 秒`
+                        : VOICE_STATE_LABELS[voiceState] || "轻点/按住说话"}
                   </span>
                 </button>
                 {voiceState === VOICE_STATES.speaking && (
@@ -11502,8 +11528,6 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
                 共看没有倒计时，会持续到你手动暂停或结束；锁屏会暂停采样，结束系统共享后，本机临时画面会立即清除。
               </small>
             </div>
-              </>
-            )}
             {/* DLNA 投屏接收开关 */}
             <div className="notification-feature-panel device-activity-panel">
               <div className="device-activity-heading">
@@ -11553,6 +11577,8 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
                 </small>
               )}
             </div>
+              </>
+            )}
           </div>
           )}
             {settingsCategory === "logs" && (
@@ -12219,6 +12245,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
             onDisableLocation={handleDisableLocation}
           />
           <AmbientContextBadge
+            key={accountStorageScope}
             accountScope={accountStorageScope}
             onLoadWeather={loadAmbientWeather}
             onContextChange={handleAmbientContextChange}
@@ -12275,7 +12302,10 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
             <MusicChatCard
               key={earlyMusicCard.id}
               music={earlyMusicCard}
-              onPlaybackChange={(playing) => { earlyMusicPlayingRef.current = playing; }}
+              onPlaybackChange={(playing) => {
+                earlyMusicPlayingRef.current = playing;
+                onLocalPlaybackChange(playing);
+              }}
               onAudioRefresh={({ id, url }) => {
                 setMusicDockQueue((current) => current.map((card) => (card.id === id ? { ...card, audio_url: url } : card)));
                 setEarlyMusicCard((current) => (current?.id === id ? { ...current, audio_url: url } : current));
@@ -12374,8 +12404,9 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
             deviceActivityState={deviceActivityState}
             currentAppName={currentAppName}
             isAiSpeaking={voiceState === VOICE_STATES.speaking}
-            isVoiceBusy={isVoiceInputBusy}
+            isVoiceBusy={isVoiceInputBusy || localSpeechListening}
             isSending={isSending}
+            voiceServiceAvailable={voiceServiceAvailable}
             onRegisterController={(ctrl) => {
               livePerceptionControllerRef.current = ctrl;
             }}
@@ -12397,6 +12428,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
               }
               void sendMessage({
                 text: `看看摄像头里现在的画面，主动跟我聊聊你看到了什么吧`,
+                skipLiveVisuals: true,
               });
             }}
             onTranscript={(spoken, { autoSend, wakeWordTriggered } = {}) => {
@@ -12453,7 +12485,11 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
           {activeView === "together" && renderTogether("together")}
           {activeView === "music-studio" && (
         <Suspense fallback={<DeferredFeature label="正在打开音乐工作室…" />}>
-          <MusicStudio onOpenSync={() => changeView("music")} visualPreview={visualPreview} />
+          <MusicStudio
+            onOpenSync={() => changeView("music")}
+            onLocalPlaybackChange={onLocalPlaybackChange}
+            visualPreview={visualPreview}
+          />
         </Suspense>
       )}
       {activeView === "music" && renderTogether("music")}

@@ -175,10 +175,14 @@ export default function CottonDesktopPet({
   useEffect(() => {
     if (!active) return undefined;
     const abort = new AbortController();
-    const visit = latestVisitRef.current;
+    const visit = readPetState(petLocalStorage(), storageKey);
+    latestVisitRef.current = visit;
     let instance = null;
     const loadingTimer = window.setTimeout(() => {
-      if (!abort.signal.aborted) setStatus('loading');
+      if (!abort.signal.aborted) {
+        setStats(visit.stats || {});
+        setStatus('loading');
+      }
     }, 0);
 
     import('./cotton/pet-runtime.js')
@@ -462,10 +466,25 @@ export default function CottonDesktopPet({
     showBubble(`表情：${EXPRESSION_LABELS[next] || next}`, 2200);
   }
 
-  function toggleGyro() {
+  async function toggleGyro() {
     if (!isGyroSupported()) {
       showBubble('当前电脑或浏览器不支持陀螺仪，手机上可随倾斜满屏跑哦！', 2800);
       return;
+    }
+    if (!gyroEnabled && typeof window.DeviceOrientationEvent?.requestPermission === 'function') {
+      try {
+        const res = await window.DeviceOrientationEvent.requestPermission();
+        if (res !== 'granted') {
+          showBubble('未允许陀螺仪权限，请在系统设置中开启运动与方向访问', 2800);
+          return;
+        }
+        if (typeof window.DeviceMotionEvent?.requestPermission === 'function') {
+          await window.DeviceMotionEvent.requestPermission().catch(() => {});
+        }
+      } catch {
+        showBubble('陀螺仪权限申请失败，请重试', 2600);
+        return;
+      }
     }
     setGyroEnabled((prev) => {
       const next = !prev;

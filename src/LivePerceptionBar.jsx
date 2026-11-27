@@ -74,6 +74,7 @@ export default function LivePerceptionBar({
   isAiSpeaking = false,
   isVoiceBusy = false,
   isSending = false,
+  voiceServiceAvailable = true,
   onRegisterController = null,
   onBackToChat,
   onStartNativeScreen,
@@ -131,6 +132,41 @@ export default function LivePerceptionBar({
   const isAiSpeakingRef = useRef(isAiSpeaking);
   const isVoiceBusyRef = useRef(isVoiceBusy);
   const isSendingRef = useRef(isSending);
+  const voiceServiceAvailableRef = useRef(voiceServiceAvailable);
+  const callbacksRef = useRef({
+    onRegisterController,
+    onBackToChat,
+    onStartNativeScreen,
+    onStopNativeScreen,
+    onPauseNativeScreen,
+    onEnableNativeActivity,
+    onOpenActivityPermission,
+    onRefreshActivity,
+    onSnapFile,
+    onCameraAskChat,
+    onTranscript,
+    onVoiceTurnBlob,
+    onNotice,
+    onSensorsChange,
+  });
+  useEffect(() => {
+    callbacksRef.current = {
+      onRegisterController,
+      onBackToChat,
+      onStartNativeScreen,
+      onStopNativeScreen,
+      onPauseNativeScreen,
+      onEnableNativeActivity,
+      onOpenActivityPermission,
+      onRefreshActivity,
+      onSnapFile,
+      onCameraAskChat,
+      onTranscript,
+      onVoiceTurnBlob,
+      onNotice,
+      onSensorsChange,
+    };
+  });
   const mountedRef = useRef(true);
   const autoResumedRef = useRef(false);
 
@@ -149,9 +185,10 @@ export default function LivePerceptionBar({
     isAiSpeakingRef.current = isAiSpeaking;
     isVoiceBusyRef.current = isVoiceBusy;
     isSendingRef.current = isSending;
+    voiceServiceAvailableRef.current = voiceServiceAvailable;
     aiNameRef.current = aiName || "灯塔";
     currentAppNameRef.current = currentAppName || "";
-  }, [aiName, currentAppName, isAiSpeaking, isSending, isVoiceBusy]);
+  }, [aiName, currentAppName, isAiSpeaking, isSending, isVoiceBusy, voiceServiceAvailable]);
 
   const updatePrefs = useCallback(
     (patch) => {
@@ -702,7 +739,11 @@ export default function LivePerceptionBar({
           { once: true },
         );
       }
-      if (isVadRecordingSupported() && typeof onVoiceTurnBlob === "function") {
+      if (
+        voiceServiceAvailableRef.current &&
+        isVadRecordingSupported() &&
+        typeof callbacksRef.current.onVoiceTurnBlob === "function"
+      ) {
         vadMonitorRef.current = createVoiceActivityMonitor(stream, {
           shouldIgnore: () =>
             isAiSpeakingRef.current || isSendingRef.current || isVoiceBusyRef.current,
@@ -713,17 +754,17 @@ export default function LivePerceptionBar({
             if (mountedRef.current) setMicInterim("正在听你说话…");
           },
           onSpeechEnd: (blob, durationMs) => {
-            if (!mountedRef.current) return;
+            if (!mountedRef.current || !voiceServiceAvailableRef.current) return;
             setMicInterim("");
-            void onVoiceTurnBlob(blob, durationMs);
+            void callbacksRef.current.onVoiceTurnBlob?.(blob, durationMs);
           },
         });
         setMicEngine("vad");
         setMicLive(true);
         updatePrefs({ micAlwaysOn: true });
         if (!silent) {
-          onNotice?.(
-            "语音直听已开启：像 Siri 一样直接喊“灯塔”或开口说话，说完自动识别并回复；切换应用回来自动恢复。",
+          callbacksRef.current.onNotice?.(
+            "语音直听已开启：开口说完自动发送给灯塔；切换应用回来自动恢复。",
           );
         }
         return true;
@@ -732,11 +773,13 @@ export default function LivePerceptionBar({
       setMicLive(true);
       updatePrefs({ micAlwaysOn: true });
       if (!silent) {
-        onNotice?.("麦克风已常驻就绪，随时轻按语音键即可说话。");
+        callbacksRef.current.onNotice?.(
+          "麦克风已常驻就绪，随时轻按底部语音键即可说话（当前设备不支持本地关键词离线监听）。",
+        );
       }
       return true;
     },
-    [onNotice, onVoiceTurnBlob, updatePrefs],
+    [updatePrefs],
   );
 
   const startMic = useCallback(
@@ -804,29 +847,31 @@ export default function LivePerceptionBar({
                   aiName: aiNameRef.current,
                 });
                 if (parsed.matched) {
-                  playWakeChime();
+                  if (!siriAwakeRef.current) {
+                    playWakeChime();
+                  }
                   if (parsed.command) {
                     clearSiriWakeWindow();
-                    onTranscript?.(parsed.command, {
+                    callbacksRef.current.onTranscript?.(parsed.command, {
                       autoSend: prefsRef.current.micAutoSend && !isSendingRef.current,
                       wakeWordTriggered: true,
                     });
                   } else {
                     armSiriWakeWindow(10_000);
-                    onNotice?.(`我在听，请直接说出想对${aiNameRef.current}说的话…`);
+                    callbacksRef.current.onNotice?.(`我在听，请直接说出想对${aiNameRef.current}说的话…`);
                   }
                   return;
                 }
                 if (siriAwakeRef.current) {
                   clearSiriWakeWindow();
-                  onTranscript?.(combined, {
+                  callbacksRef.current.onTranscript?.(combined, {
                     autoSend: prefsRef.current.micAutoSend && !isSendingRef.current,
                     wakeWordTriggered: true,
                   });
                 }
                 return;
               }
-              onTranscript?.(combined, {
+              callbacksRef.current.onTranscript?.(combined, {
                 autoSend: prefsRef.current.micAutoSend && !isSendingRef.current,
                 wakeWordTriggered: false,
               });
@@ -1024,20 +1069,26 @@ export default function LivePerceptionBar({
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("focus", onFocus);
 
+    let disposed = false;
     let appStateHandle = null;
     if (isNative) {
       void CapacitorApp.addListener("appStateChange", ({ isActive }) => {
-        if (isActive) {
+        if (isActive && !disposed) {
           scheduleResume("capacitor-resume");
         }
       })
         .then((handle) => {
-          appStateHandle = handle;
+          if (disposed) {
+            void handle?.remove?.();
+          } else {
+            appStateHandle = handle;
+          }
         })
         .catch(() => {});
     }
 
     return () => {
+      disposed = true;
       if (resumeTimer) window.clearTimeout(resumeTimer);
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("focus", onFocus);
@@ -1045,9 +1096,9 @@ export default function LivePerceptionBar({
     };
   }, [isNative, resumeSavedSensors]);
 
-  // Keep camera video element synced whenever mini preview toggles open/close or view returns to chat.
+  // Keep camera video element synced across PiP visible, hidden, keyboard-open, and non-chat views.
   useEffect(() => {
-    if (cameraLive && cameraPreviewOpen && !keyboardOpen && activeView === "chat" && cameraStreamRef.current) {
+    if (cameraLive && cameraStreamRef.current) {
       attachCameraStream(cameraStreamRef.current);
     }
   }, [activeView, attachCameraStream, cameraLive, cameraPreviewOpen, keyboardOpen]);
@@ -1059,7 +1110,7 @@ export default function LivePerceptionBar({
     }
     const poll = () => {
       if (document.visibilityState === "hidden") return;
-      void onRefreshActivity?.({ force: true, silent: true });
+      void callbacksRef.current.onRefreshActivity?.({ force: true, silent: true });
     };
     const timer = window.setInterval(poll, ACTIVITY_LIVE_POLL_MS);
     return () => {
@@ -1069,14 +1120,13 @@ export default function LivePerceptionBar({
     deviceActivityState?.enabled,
     deviceActivityState?.permissionGranted,
     isNative,
-    onRefreshActivity,
   ]);
 
-  // Pause speech recognition while AI TTS speaks to prevent echo loop, then resume.
+  // Pause speech recognition while AI TTS speaks or manual voice capture owns the mic.
   useEffect(() => {
     const recognition = recognitionRef.current;
     if (!recognition || !prefsRef.current.micAlwaysOn) return;
-    if (isAiSpeaking) {
+    if (isAiSpeaking || isVoiceBusy) {
       try {
         recognition.stop();
       } catch {
@@ -1084,7 +1134,12 @@ export default function LivePerceptionBar({
       }
     } else {
       const t = window.setTimeout(() => {
-        if (!mountedRef.current || !prefsRef.current.micAlwaysOn || isAiSpeakingRef.current) {
+        if (
+          !mountedRef.current ||
+          !prefsRef.current.micAlwaysOn ||
+          isAiSpeakingRef.current ||
+          isVoiceBusyRef.current
+        ) {
           return;
         }
         try {
@@ -1096,7 +1151,7 @@ export default function LivePerceptionBar({
       return () => window.clearTimeout(t);
     }
     return undefined;
-  }, [isAiSpeaking]);
+  }, [isAiSpeaking, isVoiceBusy]);
 
   // Notify parent of active sensor status.
   useEffect(() => {
@@ -1108,8 +1163,8 @@ export default function LivePerceptionBar({
       activityActive: activityLive,
       platform: isNative ? "android" : "web",
     });
-    onSensorsChange?.(snapshot);
-  }, [activityLive, cameraLive, isNative, micLive, onSensorsChange, prefs.cameraFacing, screenLive]);
+    callbacksRef.current.onSensorsChange?.(snapshot);
+  }, [activityLive, cameraLive, isNative, micLive, prefs.cameraFacing, screenLive]);
 
   // Cleanup all streams strictly on full app unmount.
   useEffect(() => {
@@ -1219,9 +1274,9 @@ export default function LivePerceptionBar({
         });
       },
     };
-    onRegisterController(api);
+    callbacksRef.current.onRegisterController?.(api);
     return () => {
-      onRegisterController(null);
+      callbacksRef.current.onRegisterController?.(null);
     };
   }, [
     activityLive,
@@ -1229,7 +1284,6 @@ export default function LivePerceptionBar({
     captureScreenEvidenceNow,
     isNative,
     micLive,
-    onRegisterController,
     screenLive,
     stopAll,
   ]);
@@ -1468,11 +1522,13 @@ export default function LivePerceptionBar({
               <strong>呼唤「灯塔」</strong>
               <small>
                 {micLive
-                  ? prefs.micWakeWord
-                    ? `待命中 · 喊“嗨灯塔”或“${aiName}”即刻唤醒`
-                    : micEngine === "vad"
-                      ? "声纹直听中 · 开口即聊"
-                      : "自由聆听中 · 说完自动聊"
+                  ? micEngine === "vad"
+                    ? "声纹直听中 · 开口说完自动发送"
+                    : micEngine === "warm"
+                      ? "麦克风已常驻就绪 · 轻点语音键即可开口"
+                      : prefs.micWakeWord
+                        ? `待命中 · 喊“嗨灯塔”或“${aiName}”即刻唤醒`
+                        : "自由聆听中 · 说完自动聊"
                   : "像 Siri 一样喊一声“嗨灯塔”唤醒直接对话"}
               </small>
             </div>
@@ -1515,11 +1571,14 @@ export default function LivePerceptionBar({
                 />
                 <span>说完自动发送</span>
               </label>
-              {micEngine === "vad" && (
-                <span className="live-mic-meter" aria-hidden="true">
-                  <i style={{ transform: `scaleY(${Math.max(0.25, micLevel).toFixed(2)})` }} />
-                </span>
-              )}
+            </div>
+          )}
+          {micLive && micEngine === "vad" && (
+            <div className="star-sense-extra-row">
+              <span className="star-sense-vad-label">实时声波灵敏度</span>
+              <span className="live-mic-meter" aria-hidden="true">
+                <i style={{ transform: `scaleY(${Math.max(0.25, micLevel).toFixed(2)})` }} />
+              </span>
             </div>
           )}
         </div>
@@ -1571,7 +1630,7 @@ export default function LivePerceptionBar({
   // never stop on tab switch; full controls portal cleanly into the Left Star Drawer.
   return (
     <div className={`live-perception-hud-host${activeView !== "chat" && anyLive ? " is-visible" : ""}`}>
-      <video ref={screenVideoRef} className="live-perception-hidden-video" muted playsInline aria-hidden="true" />
+      <video ref={screenVideoRef} className="live-perception-hidden-video" muted playsInline autoPlay aria-hidden="true" />
       {(!cameraLive || !cameraPreviewOpen || keyboardOpen || activeView !== "chat" || !chatPortalTarget) && (
         <video ref={cameraVideoRef} className="live-perception-hidden-video" muted playsInline autoPlay aria-hidden="true" />
       )}

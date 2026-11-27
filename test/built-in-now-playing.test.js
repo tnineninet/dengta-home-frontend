@@ -17,7 +17,7 @@ export class FakeAudio {
   }
   pause() { this.paused = true; this.emit("pause"); }
   removeAttribute(name) { assert.equal(name, "src"); this.released = true; }
-  load() { this.loads++; }
+  load() { this.loads++; this.ended = false; }
 }
 function fixture() {
   let identity = { user: { id: "fictional-account-a" }, activeCompanionId: "fictional-companion-a" }, number = 0;

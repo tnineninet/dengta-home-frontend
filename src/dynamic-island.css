@@ -181,7 +181,7 @@
   .main-panel.view-chat .sun-glass-floating-status-shell .di-live-satellites {
     position: absolute;
     top: 18px;
-    left: calc(50% + 132px);
+    left: calc(50% + 224px);
     margin-top: 0;
     justify-content: flex-start;
     flex-wrap: nowrap;
@@ -189,7 +189,7 @@
   }
 
   .main-panel.view-chat .sun-glass-floating-status-shell:has([data-dynamic-island="playing"]) .di-live-satellites {
-    left: calc(50% + 184px);
+    left: calc(50% + 276px);
   }
 }
 

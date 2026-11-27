@@ -8,6 +8,7 @@ export default function QQCloudConnect({ onReady, onStatusChange, onConfigureSyn
   const [connection, setConnection] = useState(null);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
+  const [messageIsError, setMessageIsError] = useState(false);
   const active = useRef(null);
   const revision = useRef(0);
 
@@ -21,6 +22,7 @@ export default function QQCloudConnect({ onReady, onStatusChange, onConfigureSyn
     if (active.current) return;
     setWorking(true);
     setMessage("");
+    setMessageIsError(false);
     try {
       const result = await apiRequest(ENDPOINT);
       reportStatus(result);
@@ -34,6 +36,7 @@ export default function QQCloudConnect({ onReady, onStatusChange, onConfigureSyn
               : "当前尚未连接官方 QQ 机器人，请点击「用 QQ 扫码连接」。",
       );
     } catch (error) {
+      setMessageIsError(true);
       setMessage(settingsServiceErrorMessage(error, "暂时读取不到 QQ 云接入状态。"));
     } finally {
       setWorking(false);
@@ -78,13 +81,17 @@ export default function QQCloudConnect({ onReady, onStatusChange, onConfigureSyn
     active.current = operation;
     setWorking(true);
     setMessage("");
+    setMessageIsError(false);
     try {
       const result = await apiRequest(ENDPOINT + path, { method, signal: operation.signal });
       if (!operation.signal.aborted) {
         reportStatus(result);
       }
     } catch (error) {
-      if (!operation.signal.aborted) setMessage(settingsServiceErrorMessage(error, "操作失败，请重试。"));
+      if (!operation.signal.aborted) {
+        setMessageIsError(true);
+        setMessage(settingsServiceErrorMessage(error, "操作失败，请重试。"));
+      }
     } finally {
       active.current = null;
       if (!operation.signal.aborted) setWorking(false);
@@ -183,7 +190,11 @@ export default function QQCloudConnect({ onReady, onStatusChange, onConfigureSyn
             : "已授权，正在重连 QQ 网关。稍候几秒点「检查连接状态」刷新。"}
         </p>
       )}
-      {message && <p className="channel-hub-saved" role="status">{message}</p>}
+      {message && (
+        <p className={messageIsError ? "channel-hub-inline-error" : "channel-hub-saved"} role={messageIsError ? "alert" : "status"}>
+          {message}
+        </p>
+      )}
     </section>
   );
 }

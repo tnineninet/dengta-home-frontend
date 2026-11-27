@@ -37,6 +37,7 @@ function formatTestedAt(iso) {
 export default function XHub({ onOpenDeviceCenter, visualPreview = false }) {
   const [loading, setLoading] = useState(!visualPreview);
   const [error, setError] = useState("");
+  const [errorCode, setErrorCode] = useState("");
   const [resolved, setResolved] = useState({ state: "none", connection: null, reason: "" });
   const [liveCheckBusy, setLiveCheckBusy] = useState(false);
   const [liveCheckNotice, setLiveCheckNotice] = useState("");
@@ -56,11 +57,13 @@ export default function XHub({ onOpenDeviceCenter, visualPreview = false }) {
     }
     setLoading(true);
     setError("");
+    setErrorCode("");
     try {
       const manageData = await apiRequest("/api/mcp/connections/manage");
       setResolved(resolveXConnectionState(manageData?.connections || []));
     } catch (caught) {
       setResolved({ state: "none", connection: null, reason: "" });
+      setErrorCode(String(caught?.code || ""));
       setError(settingsServiceErrorMessage(caught, "X 连接暂时读不到。"));
     } finally {
       setLoading(false);
@@ -117,6 +120,23 @@ export default function XHub({ onOpenDeviceCenter, visualPreview = false }) {
     setLiveCheckNotice("");
     setActionError("");
     try {
+      const safeReadOnlyTools = ["search_tweets", "get_tweet_by_id", "get_user_by_screen_name", "get_user_tweets"];
+      const nextPolicies = { ...(connection.tool_policies || {}) };
+      const hasAutoTool = Object.values(nextPolicies).some((v) => v === "auto");
+      if (!hasAutoTool) {
+        const discoveredNames = (connection.discovered_tools || []).map((t) => t?.name).filter(Boolean);
+        const candidates = discoveredNames.length ? discoveredNames : safeReadOnlyTools;
+        let promoted = 0;
+        for (const toolName of candidates) {
+          if (safeReadOnlyTools.includes(toolName)) {
+            nextPolicies[toolName] = "auto";
+            promoted += 1;
+          }
+        }
+        if (promoted === 0 && candidates.length > 0) {
+          nextPolicies[candidates[0]] = "auto";
+        }
+      }
       await apiRequest(`/api/mcp/connections/manage/${connection.id}`, {
         method: "PUT",
         body: JSON.stringify({
@@ -126,7 +146,7 @@ export default function XHub({ onOpenDeviceCenter, visualPreview = false }) {
           auth_header: connection.auth_header,
           protocol_version: connection.protocol_version,
           provider_profile: connection.provider_profile || "",
-          tool_policies: connection.tool_policies || {},
+          tool_policies: nextPolicies,
         }),
       });
       const tested = await apiRequest(`/api/mcp/connections/manage/${connection.id}/test`, {
@@ -231,7 +251,7 @@ export default function XHub({ onOpenDeviceCenter, visualPreview = false }) {
           <TriangleAlert aria-hidden="true" />
           <div><strong>X 连接暂时没有读到</strong><p>{error}</p></div>
           <div style={{ display: "flex", gap: "8px" }}>
-            {error.includes("authentication_required") ? <button type="button" onClick={() => { window.location.href = "/"; }}>前往登录</button> : null}
+            {(errorCode === "authentication_required" || error.includes("authentication_required")) ? <button type="button" onClick={() => { window.location.href = "/"; }}>前往登录</button> : null}
             <button type="button" onClick={() => void load()}>重新读取</button>
           </div>
         </div>
@@ -262,7 +282,7 @@ export default function XHub({ onOpenDeviceCenter, visualPreview = false }) {
           <p className="x-hub-diag-reason">{resolved.reason}</p>
           <div className="x-hub-diag-meta">
             <span>地址：<code>{connection.endpoint || "未填写"}</code></span>
-            <span>上次测试：{formatTestedAt(connection.last_tested_at)}</span>
+            <span>上次测试：{formatTestedAt(connection.last_checked_at || connection.last_tested_at)}</span>
             <span>识别到 X 工具：{availableTools.length} 个</span>
           </div>
           {liveCheckNotice ? <p className="x-hub-diag-notice">{liveCheckNotice}</p> : null}
@@ -291,7 +311,7 @@ export default function XHub({ onOpenDeviceCenter, visualPreview = false }) {
             <div>
               <span className="x-hub-card-kicker">VERIFIED MCP GATEWAY · 已启用且连通</span>
               <strong>{connection.name || "X / Twitter"}</strong>
-              <small>{connection.endpoint} · 最近实测：{formatTestedAt(connection.last_tested_at)}</small>
+              <small>{connection.endpoint} · 最近实测：{formatTestedAt(connection.last_checked_at || connection.last_tested_at)}</small>
             </div>
             <div className="x-hub-conn-actions">
               <button type="button" onClick={() => void testConnectionLive()} disabled={liveCheckBusy || loading}>

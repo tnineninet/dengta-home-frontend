@@ -595,7 +595,12 @@ function CompanionStatus({
     if (weatherPillInfo?.liveWeather || weatherPillInfo?.busy) {
       openPanel("tools");
     } else {
-      onSyncLocation?.();
+      const maybePromise = onSyncLocation?.();
+      if (maybePromise && typeof maybePromise.catch === "function") {
+        maybePromise.catch(() => openPanel("tools"));
+      } else if (!onSyncLocation) {
+        openPanel("tools");
+      }
     }
   }, [onSyncLocation, openPanel, weatherPillInfo]);
 
@@ -696,7 +701,7 @@ function CompanionStatus({
               type="button"
               className="di-satellite-pill is-timer"
               data-dt-tip="陪伴倒计时进行中，点击展开调整"
-              onClick={openPanel}
+              onClick={() => openPanel("tools")}
             >
               <Timer aria-hidden="true" />
               <span>{formatCountdown(remainingSeconds)}</span>

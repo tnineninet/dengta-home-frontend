@@ -335,7 +335,7 @@ export async function syncNativeLocalWakeNotifications(
     const horizonMs = nowMs + 48 * 3600_000;
     const upcoming = (Array.isArray(schedules) ? schedules : [])
       .filter((s) => {
-        if (!s?.enabled || !s?.next_fire_at) return false;
+        if (s?.enabled === false || !s?.next_fire_at) return false;
         const ts = Date.parse(s.next_fire_at);
         return Number.isFinite(ts) && ts > nowMs + 10_000 && ts <= horizonMs;
       })

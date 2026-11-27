@@ -452,6 +452,16 @@ export function CompanionArtworkLibrary({
       if (!scope.current(operation)) return;
       if (data.created && data.artwork?.id) {
         setExpandedPromptId(data.artwork.id);
+        setPromptDrafts((prev) => ({
+          ...prev,
+          [data.artwork.id]: {
+            prompt: data.artwork.prompt_preview || "",
+            negative_prompt: data.artwork.negative_prompt || "",
+            aspect_ratio: data.artwork.aspect_ratio || "1:1",
+            style_preset: data.artwork.style_preset || "auto",
+            quality: data.artwork.quality || "standard",
+          },
+        }));
       }
       const message = data.created
         ? direct
@@ -498,8 +508,15 @@ export function CompanionArtworkLibrary({
   }
 
   async function savePromptDraft(artwork) {
-    const draft = promptDrafts[artwork.id];
-    if (!draft || !String(draft.prompt || "").trim()) {
+    const draft = {
+      prompt: artwork.prompt_preview || "",
+      negative_prompt: artwork.negative_prompt || "",
+      aspect_ratio: artwork.aspect_ratio || "1:1",
+      style_preset: artwork.style_preset || "auto",
+      quality: artwork.quality || "standard",
+      ...(promptDrafts[artwork.id] || {}),
+    };
+    if (!String(draft.prompt || "").trim()) {
       setFeedback("提示词不能为空，请至少保留主体与画面描述。");
       return;
     }

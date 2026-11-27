@@ -327,6 +327,11 @@ export default function McpDeviceCenter() {
       editConnection(connection.id, () => data.connection);
       setFeedback(`测试成功，当前发现 ${data.connection.discovered_tools?.length || 0} 个工具。`);
     } catch (error) {
+      editConnection(connection.id, (current) => ({
+        ...current,
+        last_status: "error",
+        last_error: error.message || "连接测试失败",
+      }));
       setFeedback(error.message);
     } finally {
       setBusy("");
@@ -527,10 +532,13 @@ export default function McpDeviceCenter() {
                     <strong>{connection.name}</strong>
                     <small>{connection.endpoint}</small>
                   </div>
-                  <span className={`status-chip ${connection.last_status === "connected" ? "online" : "pending"}`}>
-                    {connection.last_status === "connected" ? "已连接" : "需测试"}
+                  <span className={`status-chip ${connection.last_status === "connected" ? "online" : connection.last_status === "error" ? "error" : "pending"}`}>
+                    {connection.last_status === "connected" ? "已连接" : connection.last_status === "error" ? "连接失败" : "需测试"}
                   </span>
                 </div>
+                {connection.last_status === "error" && connection.last_error && (
+                  <p className="mcp-connection-error" role="status">{connection.last_error}</p>
+                )}
                 <label className="mcp-enable-toggle">
                   <input type="checkbox" checked={connection.enabled === true} onChange={(event) => editConnection(connection.id, (current) => ({ ...current, enabled: event.target.checked }))} />
                   <span><strong>启用此连接</strong><small>关闭后，聊天模型看不到这里的任何工具</small></span>

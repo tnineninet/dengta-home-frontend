@@ -90,8 +90,6 @@ function readOverhearEnabled(scopeKey) {
     const specific = globalThis.localStorage?.getItem(`${OVERHEAR_STORAGE_PREFIX}${scopeKey}`);
     if (specific === "0") return false;
     if (specific === "1") return true;
-    const globalFlag = globalThis.localStorage?.getItem("dengta_nursery_overhear_enabled");
-    if (globalFlag === "0") return false;
   } catch { /* 忽略本地存储读取异常 */ }
   return true;
 }
@@ -100,7 +98,6 @@ function writeOverhearEnabled(scopeKey, enabled) {
   const val = enabled ? "1" : "0";
   try {
     globalThis.localStorage?.setItem(`${OVERHEAR_STORAGE_PREFIX}${scopeKey}`, val);
-    globalThis.localStorage?.setItem("dengta_nursery_overhear_enabled", val);
   } catch { /* 忽略本地存储写入异常 */ }
 }
 
@@ -395,12 +392,16 @@ export default function Nursery({ aiName = "伴侣", onNotice, visualPreview = f
       return data;
     } catch (error) {
       if (!isCurrent(lifecycle)) return null;
+      const status = Number(error?.status || 0);
+      const isDefiniteClientRejection = status >= 400 && status < 500;
       if (portraitOnly) setPortraitOpen(false);
-      else { recheckRef.current = true; setNeedsRecheck(true); }
+      else if (!isDefiniteClientRejection) { recheckRef.current = true; setNeedsRecheck(true); }
       const message = requestFailureMessage(error);
       setActionError(portraitOnly
         ? `成长画像读取失败。${message}`
-        : `本次操作结果尚未确认，请先重新读取家庭状态核对，勿重复提交。${message}`);
+        : isDefiniteClientRejection
+          ? message
+          : `本次操作结果尚未确认，请先重新读取家庭状态核对，勿重复提交。${message}`);
       noticeRef.current?.(message);
       return null;
     } finally {
