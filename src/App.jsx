@@ -136,6 +136,8 @@ const AchievementShowcaseWall = lazy(() => import("./AchievementShowcaseWall.jsx
 const PromptPipelineInspector = lazy(() => import("./PromptPipelineInspector.jsx"));
 const ChronosWakeCenter = lazy(() => import("./ChronosWakeCenter.jsx"));
 const LivePerceptionBar = lazy(() => import("./LivePerceptionBar.jsx"));
+const AgentGovernanceBar = lazy(() => import("./AgentGovernanceBar.jsx"));
+import { extractLockConflictHint } from "./agent-governance-api.js";
 const LivePerceptionSettingsCard = lazy(() =>
   import("./LivePerceptionBar.jsx").then((mod) => ({
     default: mod.LivePerceptionSettingsCard,
@@ -1413,6 +1415,8 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   } = useDengTaTheme(celestialCoordinates, accountStorageScope, activeTimeZone);
   const [memories, setMemories] = useState([]);
   const [memoryDrafts, setMemoryDrafts] = useState({});
+  const [governanceRefreshTick, setGovernanceRefreshTick] = useState(0);
+  const [governanceLockHint, setGovernanceLockHint] = useState(null);
   const [moments, setMoments] = useState([]);
   const [momentsAvailable, setMomentsAvailable] = useState(null);
   const [momentsLoading, setMomentsLoading] = useState(false);
@@ -6305,6 +6309,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       options?.attachmentStorageMode === "ephemeral"
         ? "ephemeral"
         : "persistent";
+    const isGovernanceContinuation = options?.governanceContinuation === true;
     if (
       (!text && attachmentsToSend.length === 0) ||
       isSendingRef.current ||
@@ -6316,7 +6321,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
 
     // 点餐意图在聊天侧先处理：像 Kimi 一样浮出外卖面板，并唤醒本机执行器。
     // 放在发送准备之前，避免把 UI 副作用混进可取消的设置/模型等待。
-    if (/外卖|闪购|饿了么|点餐/.test(text)) {
+    if (!isGovernanceContinuation && /外卖|闪购|饿了么|点餐/.test(text)) {
       const orderingIntent = /点外卖|叫外卖|点个外卖|帮我点|帮我叫|外卖点单/.test(text);
       if (orderingIntent && !options.takeoutConstraints && takeoutTask?.scope === privateMediaScope && takeoutTask.status === "working") {
         setIsTakeoutOpen(true);
@@ -6364,7 +6369,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
           setIsSending(false);
           setSendPreparationStage("");
           setNotice(error?.name === "AbortError"
-            ? `发送准备已停止，本轮尚未发送。${preserveComposer ? "临时画面已释放。" : "文字和附件仍保留在输入框中。"}`
+            ? `发送准备已停止，本轮尚未发送。${isGovernanceContinuation ? "请核对授权卡片后再继续。" : preserveComposer ? "临时画面已释放。" : "文字和附件仍保留在输入框中。"}`
             : error?.code === "chat_preparation_settings_unsaved"
               ? "最新角色设置还没有保存成功，这条消息没有发送。请恢复网络后重试。（Code: chat_preparation_settings_unsaved）"
               : "最新设置或模型未确认，本轮没有发送，请检查设置保存状态后重试。（Code: chat_preparation_failed）");
@@ -6373,6 +6378,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       return;
     }
     setSendPreparationStage("");
+    options?.onSendAccepted?.();
     let livePerceptionCapturedSources = [];
     let livePerceptionEvidenceForTurn = [];
     let livePerceptionForTurn = livePerceptionSnapshotRef.current;
@@ -6881,6 +6887,10 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
           }
 
           if (event.type === "error") {
+            const detectedLock = extractLockConflictHint(event);
+            if (detectedLock) {
+              setGovernanceLockHint(detectedLock);
+            }
             const eventGenerationInProgress =
               isChatGenerationInProgress(event);
             const eventErrorMessage = publicChatErrorMessage(
@@ -6979,6 +6989,10 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
             const replyTextForChronos = String(event.assistant_message?.content || "");
             if (/(闹钟|定时唤醒|准点|提醒你|叫醒|免打扰|推迟)/.test(replyTextForChronos)) {
               window.dispatchEvent(new Event("dengta:chronos-refresh"));
+            }
+            const replyLockHint = extractLockConflictHint(replyTextForChronos);
+            if (replyLockHint) {
+              setGovernanceLockHint(replyLockHint);
             }
             if (event.companion_status_updated !== true) {
               void refreshCompanionStatusAfterReply(sessionId);
@@ -7157,10 +7171,14 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         return;
       }
 
-      const retryGuidance = preserveComposer
+      const retryGuidance = isGovernanceContinuation
         ? userMessageWasCommitted
-          ? "这次屏幕画面消息已经保存；原图不会在本机长期保留。"
-          : "这次屏幕画面没有确认保存，原图已从临时缓存清除。"
+          ? "授权继续消息已经保存，但回复尚未完成，请先刷新核对操作是否已生效。"
+          : "授权继续请求未确认保存，请先核对状态后再决定是否重新发起。"
+        : preserveComposer
+          ? userMessageWasCommitted
+            ? "这次屏幕画面消息已经保存；原图不会在本机长期保留。"
+            : "这次屏幕画面没有确认保存，原图已从临时缓存清除。"
         : generationStillInProgress
           ? "这条消息正在服务器处理中，文字和附件已保留。稍后点“检查进度”即可继续使用同一条消息。"
           : userMessageWasCommitted
@@ -7247,7 +7265,10 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         streamingSessionIdRef.current = null;
       }
       isSendingRef.current = false;
-      if (componentMountedRef.current) setIsSending(false);
+      if (componentMountedRef.current) {
+        setIsSending(false);
+        setGovernanceRefreshTick((tick) => tick + 1);
+      }
       if (
         componentMountedRef.current &&
         companionInteractionQueueRef.current.length > 0
@@ -7258,6 +7279,45 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   }
 
   sendMessageRef.current = sendMessage;
+
+  useEffect(() => {
+    setGovernanceLockHint(null);
+  }, [privateMediaScope]);
+
+  const handleApprovedGovernanceConfirmation = useCallback(async (payload) => {
+    if (
+      !payload?.turnContext ||
+      settingsSaveScope(authSession.getSnapshot()) !== privateMediaScope ||
+      isSendingRef.current ||
+      companionInteractionInFlightRef.current ||
+      voiceBlocksComposer(voiceStateRef.current) ||
+      typeof sendMessageRef.current !== "function"
+    ) {
+      return false;
+    }
+    let settled = false;
+    return await new Promise((resolve) => {
+      const finish = (accepted) => {
+        if (settled) return;
+        settled = true;
+        resolve(accepted);
+      };
+      const run = sendMessageRef.current({
+        text: payload.userText || "已确认并同意执行刚才的操作，请继续。",
+        attachments: [],
+        messageReference: {},
+        turnContext: payload.turnContext,
+        preserveComposer: true,
+        governanceContinuation: true,
+        skipLiveVisuals: true,
+        onSendAccepted: () => finish(true),
+      });
+      Promise.resolve(run).then(
+        () => finish(false),
+        () => finish(false),
+      );
+    });
+  }, [privateMediaScope]);
 
   function scheduleSettingsAutosave(value, { immediate = false } = {}) {
     if (!hasLoadedSettingsRef.current) {
@@ -8833,6 +8893,19 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
               setTakeoutTask(null);
             }}
           />
+          <Suspense fallback={null}>
+            <AgentGovernanceBar
+              key={privateMediaScope}
+              scopeKey={privateMediaScope}
+              refreshTick={governanceRefreshTick}
+              isSending={isSending}
+              lockHint={governanceLockHint}
+              onClearLockHint={() => setGovernanceLockHint(null)}
+              onApprovedConfirmation={handleApprovedGovernanceConfirmation}
+              onNotice={setNotice}
+              visualPreview={visualPreview}
+            />
+          </Suspense>
           {providerSetup && !providerSetupDismissed && (
             <div
               className={`provider-setup-banner provider-setup-${providerSetup.kind}`}

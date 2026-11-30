@@ -1,0 +1,396 @@
+.agent-governance-bar {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  max-height: min(42dvh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  margin-bottom: 10px;
+  padding-right: 2px;
+}
+
+.agent-gov-card {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid rgb(var(--theme-accent-rgb, 134 90 105) / 0.28);
+  border-radius: 16px;
+  color: var(--theme-ink, #2d2530);
+  background: rgb(var(--theme-card-rgb, 255 255 255) / 0.94);
+  box-shadow: 0 4px 16px rgb(31 20 28 / 0.06);
+}
+
+.agent-gov-card.is-irreversible,
+.agent-gov-lock {
+  border-color: rgb(185 62 72 / 0.42);
+}
+
+.agent-gov-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.agent-gov-title-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-gov-title-row strong {
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.agent-gov-icon {
+  flex: 0 0 auto;
+  color: #6f3f52;
+}
+
+.agent-gov-card.is-irreversible .agent-gov-icon,
+.agent-gov-lock .agent-gov-icon {
+  color: #b5343f;
+}
+
+.agent-gov-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.agent-gov-pill.is-reversible {
+  color: #16593c;
+  background: rgb(45 138 96 / 0.14);
+}
+
+.agent-gov-pill.is-critical {
+  color: #9b1f2c;
+  background: rgb(185 52 63 / 0.14);
+}
+
+.agent-gov-pill.is-memory {
+  color: #66410f;
+  background: rgb(208 148 48 / 0.18);
+}
+
+.agent-gov-ttl {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: #54495a;
+}
+
+.agent-gov-ttl.is-expired {
+  color: #a82330;
+  font-weight: 600;
+}
+
+.agent-gov-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.agent-gov-meta {
+  display: block;
+  font-size: 12px;
+  color: #54495a;
+  overflow-wrap: anywhere;
+}
+
+.agent-gov-quote {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid #6f3f52;
+  border-radius: 0 10px 10px 0;
+  background: rgb(var(--theme-accent-rgb, 134 90 105) / 0.08);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.agent-gov-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-gov-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
+}
+
+.agent-gov-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.agent-gov-btn:focus-visible,
+.agent-gov-feedback-close:focus-visible {
+  outline: 2px solid #6f3f52;
+  outline-offset: 2px;
+}
+
+/* Guaranteed WCAG AA (>= 7:1) high-contrast primary CTA across all theme presets (INV-05) */
+.agent-gov-primary {
+  color: #ffffff;
+  background: #6f3f52;
+}
+
+.agent-gov-primary:hover:not(:disabled) {
+  background: #5c3343;
+}
+
+.agent-gov-warn-btn {
+  color: #ffffff;
+  background: #b5343f;
+}
+
+.agent-gov-warn-btn:hover:not(:disabled) {
+  background: #9c2933;
+}
+
+.agent-gov-secondary {
+  color: var(--theme-ink, #2d2530);
+  background: rgb(var(--theme-accent-rgb, 134 90 105) / 0.1);
+  border-color: rgb(var(--theme-accent-rgb, 134 90 105) / 0.24);
+}
+
+.agent-gov-secondary:hover:not(:disabled) {
+  background: rgb(var(--theme-accent-rgb, 134 90 105) / 0.18);
+}
+
+.agent-gov-icon-only {
+  padding: 8px;
+  margin-left: auto;
+  color: #54495a;
+  background: transparent;
+}
+
+.agent-gov-icon-only:hover:not(:disabled) {
+  color: var(--theme-ink, #2d2530);
+  background: rgb(var(--theme-accent-rgb, 134 90 105) / 0.12);
+}
+
+.agent-gov-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 8px 10px 8px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.agent-gov-feedback > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.agent-gov-feedback-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+.agent-gov-feedback.is-error {
+  color: #8f1d27;
+  background: rgb(198 48 61 / 0.12);
+  border: 1px solid rgb(198 48 61 / 0.3);
+}
+
+.agent-gov-feedback.is-warn {
+  color: #6b430b;
+  background: rgb(214 152 44 / 0.16);
+  border: 1px solid rgb(214 152 44 / 0.34);
+}
+
+.agent-gov-feedback.is-info {
+  color: var(--theme-ink, #2d2530);
+  background: rgb(var(--theme-accent-rgb, 134 90 105) / 0.1);
+  border: 1px solid rgb(var(--theme-accent-rgb, 134 90 105) / 0.24);
+}
+
+.agent-gov-feedback-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.agent-gov-spin {
+  animation: agent-gov-rotate 0.9s linear infinite;
+}
+
+@keyframes agent-gov-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Night appearance high-contrast overrides across ALL theme presets including ink (INV-05) */
+:root[data-dengta-appearance="night"] .agent-gov-card {
+  color: #f5f5f7;
+  background: rgb(36 36 42 / 0.92);
+  border-color: rgb(255 255 255 / 0.18);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.36);
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-card.is-irreversible,
+:root[data-dengta-appearance="night"] .agent-gov-lock {
+  border-color: rgb(255 128 142 / 0.45);
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-icon {
+  color: #f0a9bd;
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-card.is-irreversible .agent-gov-icon,
+:root[data-dengta-appearance="night"] .agent-gov-lock .agent-gov-icon {
+  color: #ff8fa0;
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-meta,
+:root[data-dengta-appearance="night"] .agent-gov-ttl {
+  color: #c7c7d1;
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-ttl.is-expired {
+  color: #ff99a6;
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-pill.is-reversible {
+  color: #9bf0be;
+  background: rgb(62 184 120 / 0.22);
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-pill.is-critical {
+  color: #ffb3be;
+  background: rgb(235 88 104 / 0.24);
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-pill.is-memory {
+  color: #ffe09e;
+  background: rgb(230 172 56 / 0.24);
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-quote {
+  color: #f2f2f7;
+  background: rgb(255 255 255 / 0.08);
+  border-left-color: #f0a9bd;
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-primary {
+  color: #1c1217;
+  background: #ebb0c3;
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-primary:hover:not(:disabled) {
+  background: #f5c3d3;
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-btn:focus-visible,
+:root[data-dengta-appearance="night"] .agent-gov-feedback-close:focus-visible {
+  outline-color: #f0a9bd;
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-secondary {
+  color: #f5f5f7;
+  background: rgb(255 255 255 / 0.11);
+  border-color: rgb(255 255 255 / 0.22);
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-secondary:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.2);
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-icon-only {
+  color: #d2d2dc;
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-feedback.is-error {
+  color: #ffc2ca;
+  background: rgb(215 62 78 / 0.24);
+  border-color: rgb(255 128 142 / 0.42);
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-feedback.is-warn {
+  color: #ffe4a6;
+  background: rgb(224 166 52 / 0.22);
+  border-color: rgb(255 204 102 / 0.42);
+}
+
+:root[data-dengta-appearance="night"] .agent-gov-feedback.is-info {
+  color: #f2f2f7;
+  background: rgb(255 255 255 / 0.12);
+  border-color: rgb(255 255 255 / 0.22);
+}
+
+@media (max-width: 420px) {
+  .agent-gov-card {
+    padding: 10px 12px;
+  }
+
+  .agent-gov-actions .agent-gov-primary,
+  .agent-gov-actions .agent-gov-warn-btn,
+  .agent-gov-actions .agent-gov-secondary {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-gov-btn,
+  .agent-gov-spin {
+    transition: none;
+    animation: none;
+  }
+}
