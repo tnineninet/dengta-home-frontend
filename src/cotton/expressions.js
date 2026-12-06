@@ -18,6 +18,7 @@ export const EXPRESSION_LABELS = Object.freeze({
   Happy: '眯眼笑',
   Surprised: '惊喜瞪眼',
   Sleepy: '困倦半眯',
+  Sad: '委屈汪',
   Excited: '元气开心',
 });
 

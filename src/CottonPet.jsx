@@ -53,13 +53,13 @@ const labels = {
   wake: '醒来看看',
 };
 
-const expressionButtons = ['auto', 'Happy', 'Surprised', 'Sleepy', 'Excited', 'Blink'];
+const expressionButtons = ['auto', 'Happy', 'Surprised', 'Sleepy', 'Sad', 'Excited', 'Blink'];
 const BACKDROP_PRESETS = [
   ['sage', '雾松绿'],
   ['cocoa', '暖咖绒'],
   ['twilight', '暮色蓝'],
 ];
-const DESKTOP_PET_CMD = 'D:\\GZdeepseek\\dengta-cotton-desktop\\启动小棉花桌宠.bat';
+const DESKTOP_PET_CMD = import.meta.env.VITE_DESKTOP_PET_CMD || '';
 
 function PetVisit({ storageKey, onShare, compact, desktopPetEnabled = false, onToggleDesktopPet = null }) {
   const [initial] = useState(() => readPetState(petLocalStorage(), storageKey));
@@ -70,7 +70,7 @@ function PetVisit({ storageKey, onShare, compact, desktopPetEnabled = false, onT
   const [quiet, setQuiet] = useState(initial.quiet === true);
   const [paused, setPaused] = useState(false);
   const [notice, setNotice] = useState('');
-  const [style, setStyle] = useState({ toon: true, outline: true, night: false, bigHead: false, skeleton: false });
+  const [style, setStyle] = useState({ toon: true, outline: true, night: false, softLight: false, cakeSeat: false, bigHead: false, skeleton: false });
   const [backdrop, setBackdrop] = useState('sage');
   const [activeTab, setActiveTab] = useState('play');
   const [gyroEnabled, setGyroEnabled] = useState(false);
@@ -187,6 +187,8 @@ function PetVisit({ storageKey, onShare, compact, desktopPetEnabled = false, onT
   function toggleStyle(key, label) {
     setStyle((current) => {
       const next = { ...current, [key]: !current[key] };
+      if (key === 'softLight' && next.softLight) next.night = false;
+      if (key === 'night' && next.night) next.softLight = false;
       runtime.current?.setVisualStyle?.(next);
       setNotice(`${label}${next[key] ? '已开启' : '已关闭'}。`);
       return next;
@@ -362,11 +364,15 @@ function PetVisit({ storageKey, onShare, compact, desktopPetEnabled = false, onT
   }
 
   async function copyDesktopCommand() {
+    if (!DESKTOP_PET_CMD) {
+      setNotice('下载上方 VRM 2.0 模型后，可直接拖入 DengTa Windows 桌面端或 Mate Engine 中使用！');
+      return;
+    }
     try {
       await navigator.clipboard.writeText(DESKTOP_PET_CMD);
       setNotice('已复制桌面独立桌宠启动路径。');
     } catch {
-      setNotice(`请在本机直接双击运行：${DESKTOP_PET_CMD}`);
+      setNotice('下载 VRM 2.0 模型后可直接导入桌面端或 Mate Engine。');
     }
   }
 
@@ -543,6 +549,12 @@ function PetVisit({ storageKey, onShare, compact, desktopPetEnabled = false, onT
                     <button type="button" data-active={style.night ? 'true' : 'false'} disabled={status !== 'ready'} onClick={() => toggleStyle('night', '夜间氛围光')}>
                       <Moon size={12} /> {style.night ? '夜光开' : '夜间光'}
                     </button>
+                    <button type="button" data-active={style.softLight ? 'true' : 'false'} disabled={status !== 'ready'} onClick={() => toggleStyle('softLight', '柔和无影光')}>
+                      {style.softLight ? '✓ 柔和无影' : '柔和无影'}
+                    </button>
+                    <button type="button" data-active={style.cakeSeat ? 'true' : 'false'} disabled={status !== 'ready'} onClick={() => toggleStyle('cakeSeat', '奶油蛋糕座垫')}>
+                      {style.cakeSeat ? '✓ 蛋糕座垫' : '🍰 蛋糕座'}
+                    </button>
                     <button type="button" data-active={style.bigHead ? 'true' : 'false'} disabled={status !== 'ready'} onClick={() => toggleStyle('bigHead', '大头萌态')}>
                       {style.bigHead ? '✓ 大头萌态' : '大头模式'}
                     </button>
@@ -588,16 +600,16 @@ function PetVisit({ storageKey, onShare, compact, desktopPetEnabled = false, onT
                     <a
                       className="cotton-vrm-download"
                       href={`${import.meta.env.BASE_URL}cotton/cotton-pomeranian.vrm`}
-                      download="cotton-pomeranian.vrm"
+                      download="cotton-pomeranian-v2.vrm"
                     >
-                      下载 VRM 1.0 模型
+                      下载 VRM 2.0 模型 (Mate Engine)
                     </a>
                     <button type="button" onClick={() => void copyDesktopCommand()}>
-                      复制 PC 桌宠路径
+                      {DESKTOP_PET_CMD ? '复制 PC 桌宠路径' : '桌宠导入指南'}
                     </button>
                   </div>
                   <small>
-                    已启用 24 根全身骨骼 + 弹簧耳尾物理 + 卡通毛绒笔触纹理 + 陀螺仪跑动与物理抛球。
+                    已升级 Blender 5.3 v2.0 精修体系：珊瑚蝴蝶结金铃项圈 + 高清 PNG 表情贴片（含委屈/吐舌）+ 弹簧耳尾飘带物理 + 奶油蛋糕座垫。
                   </small>
                 </div>
               )}

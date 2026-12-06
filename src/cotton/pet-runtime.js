@@ -3,6 +3,7 @@ import { B1857Character } from './upstream/b1857-character.js';
 import { ACTIONS, InteractionController } from './upstream/interaction-controller.js';
 import { InteractionProps } from './upstream/interaction-props.js';
 import { SpringBoneSystem } from './spring-bone-physics.js';
+import { attachCottonV2Enhancements } from './cotton-v2-enhancements.js';
 import {
   createContactShadow,
   createMToonGradientTexture,
@@ -48,14 +49,16 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
   validateAsset(asset);
 
   let renderer, scene, pet, contactShadow, observer, motionObserver, reduced;
-  let hemiLight, dirLight, rimLight, springs, sparkles, outlineMesh, toonGradient, toonMaterials, standardMaterials;
+  let hemiLight, dirLight, rimLight, springs, sparkles, outlineMesh, toonGradient, toonMaterials, standardMaterials, v2;
   let disposed = false;
   let raf = 0;
+  let manualExpressionV2 = 'auto';
 
   function dispose() {
     if (disposed) return;
     settleStatic();
     disposed = true;
+    v2?.markDisposed?.();
     let cleanupError;
     const release = (cleanup) => { try { cleanup(); } catch (error) { cleanupError ||= error; } };
     release(() => cancelAnimationFrame(raf));
@@ -101,7 +104,7 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
   let orbitYaw = 0.24;
   let orbitPitch = 0.2;
   let cameraZoom = 1;
-  let visualStyle = { toon: true, outline: true, night: false, bigHead: false, skeleton: false };
+  let visualStyle = { toon: true, outline: true, night: false, softLight: false, cakeSeat: false, bigHead: false, skeleton: false };
 
   // Live gyroscope & autonomous ball-chase locomotion state
   const gyroTilt = { x: 0, z: 0 };
@@ -144,10 +147,21 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
     if (pet.helper) pet.helper.visible = Boolean(visualStyle.skeleton);
     pet.setBigHead(visualStyle.bigHead);
     if (renderer) {
-      renderer.toneMappingExposure = visualStyle.night ? 0.92 : visualStyle.toon ? 0.94 : 0.9;
+      renderer.toneMappingExposure = visualStyle.softLight ? 1.04 : visualStyle.night ? 0.92 : visualStyle.toon ? 0.94 : 0.9;
     }
+    v2?.setCakeSeat?.(Boolean(visualStyle.cakeSeat));
+    v2?.setNightMode?.(Boolean(visualStyle.night));
     if (hemiLight && dirLight && rimLight) {
-      if (visualStyle.night) {
+      if (visualStyle.softLight) {
+        // Lesson 8 Soft No-Shadow balanced illumination
+        hemiLight.color.setHex(0xffffff);
+        hemiLight.groundColor.setHex(0xf2eae2);
+        hemiLight.intensity = 1.95;
+        dirLight.color.setHex(0xfffcf8);
+        dirLight.intensity = 0.65;
+        rimLight.color.setHex(0xfff5ea);
+        rimLight.intensity = 0.55;
+      } else if (visualStyle.night) {
         hemiLight.color.setHex(0x9cb4ff);
         hemiLight.groundColor.setHex(0x221d38);
         hemiLight.intensity = visualStyle.toon ? 0.42 : 0.7;
@@ -199,6 +213,14 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
     contactShadow = createContactShadow();
     scene.add(contactShadow);
     scene.add(pet.group, pet.helper);
+    v2 = attachCottonV2Enhancements({
+      scene,
+      pet,
+      baseUrl: import.meta.env.BASE_URL || '/',
+      onTexturesReady: () => {
+        if (!disposed && !paused && !document.hidden) draw();
+      },
+    });
     applyVisualStyle();
 
     springs = new SpringBoneSystem(pet);
@@ -206,6 +228,8 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
     behavior = new InteractionController();
     Object.assign(behavior.stats, initial.stats);
     props = new InteractionProps(scene, pet);
+    // P1-1: Hide legacy simple neck collar in favor of v2.0 Coral Velvet Bow + Golden Bell + Spring Ribbons!
+    if (props.collarGroup) props.collarGroup.visible = false;
     reduced = matchMedia('(prefers-reduced-motion: reduce)');
     reducedMotion = prefersReducedMotion();
   } catch (error) {
@@ -331,9 +355,17 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
     const actionId = behavior.active.id;
     const dancing = actionId === 'dance';
     const running = pet.locomotion.speed > 0.08;
-    springs?.update(dt, {
-      beatEnergy: dancing ? 0.95 : running ? Math.min(0.85, pet.locomotion.speed * 1.8) : 0,
-      swayX: dancing ? Math.sin(behavior.time * 5.2) * 0.72 : pet.locomotion.leanX * 1.4,
+    const beatEnergy = dancing ? 0.95 : running ? Math.min(0.85, pet.locomotion.speed * 1.8) : 0;
+    const swayX = dancing ? Math.sin(behavior.time * 5.2) * 0.72 : pet.locomotion.leanX * 1.4;
+    springs?.update(dt, { beatEnergy, swayX });
+    v2?.update(dt, {
+      manualExpression: manualExpressionV2,
+      mode: actionId,
+      weights: pet.expressionWeights,
+      swayX,
+      beatEnergy,
+      petX: petPos.x,
+      petZ: petPos.z,
     });
 
     const particleTheme =
@@ -414,6 +446,7 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
       pet.command(id);
       if (['pet', 'dance', 'greet', 'ball', 'nod', 'feed', 'drink'].includes(id)) {
         springs?.impulse(id === 'dance' ? 1.4 : 0.82, 0.5, 0);
+        v2?.impulse(id === 'dance' ? 1.3 : 0.75, 0.45);
       }
       allowActionMotion();
       notify();
@@ -543,8 +576,10 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
       pet.setBodyDrag(params);
       if (params.active) {
         springs?.impulse(-(Number(params.vx) || 0) * 0.9, (Number(params.vy) || 0) * 0.65, 0);
+        v2?.impulse(-(Number(params.vx) || 0) * 0.85, (Number(params.vy) || 0) * 0.55);
       } else {
         springs?.impulse(0, -1.1, 0);
+        v2?.impulse(0, -0.9);
       }
       resume();
     },
@@ -615,7 +650,15 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
     },
     setExpression(name = 'auto') {
       if (disposed || !pet) return;
-      pet.setExpression(name);
+      manualExpressionV2 = name || 'auto';
+      pet.setExpression(name === 'Sad' ? 'Sleepy' : name);
+      v2?.update(0, {
+        manualExpression: manualExpressionV2,
+        mode: behavior.active.id,
+        weights: pet.expressionWeights,
+        petX: petPos.x,
+        petZ: petPos.z,
+      });
       if (!paused && !document.hidden) draw();
     },
     dispose,

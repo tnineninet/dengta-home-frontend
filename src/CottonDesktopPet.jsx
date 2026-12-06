@@ -23,7 +23,7 @@ import { createGyroController, isGyroSupported } from './cotton/gyro-controller.
 import './cotton-desktop-pet.css';
 
 const POS_STORAGE_PREFIX = 'dengta:cotton-desktop-pet:v1:';
-const EXPRESSION_CYCLE = ['auto', 'Happy', 'Excited', 'Surprised', 'Sleepy'];
+const EXPRESSION_CYCLE = ['auto', 'Happy', 'Excited', 'Surprised', 'Sad', 'Sleepy'];
 const TAP_INTERACTIONS = [
   { id: 'pet', line: '汪呜～被摸头最舒服啦，耳朵都在晃呢！' },
   { id: 'nod', line: '小棉花收到啦！摇尾巴陪着你～' },
@@ -121,6 +121,8 @@ export default function CottonDesktopPet({
     toon: savedPrefs?.toon !== false,
     outline: savedPrefs?.outline !== false,
     night: savedPrefs?.night === true,
+    softLight: savedPrefs?.softLight === true,
+    cakeSeat: savedPrefs?.cakeSeat === true,
     bigHead: savedPrefs?.bigHead === true,
     skeleton: false,
   }));
@@ -451,8 +453,10 @@ export default function CottonDesktopPet({
   function toggleStyle(key, label) {
     setStyle((prev) => {
       const next = { ...prev, [key]: !prev[key] };
+      if (key === 'night' && next.night) next.softLight = false;
+      if (key === 'softLight' && next.softLight) next.night = false;
       runtimeRef.current?.setVisualStyle?.(next);
-      saveDesktopPrefs(prefScope, { [key]: next[key] });
+      saveDesktopPrefs(prefScope, { night: next.night, softLight: next.softLight, [key]: next[key] });
       showBubble(`${label}${next[key] ? '已开启' : '已关闭'}`, 2200);
       return next;
     });
@@ -689,6 +693,9 @@ export default function CottonDesktopPet({
           <div className="cotton-desktop-subdock" role="group" aria-label="外观与更多功能">
             <button type="button" className={style.toon ? 'is-active' : ''} onClick={() => toggleStyle('toon', '卡通渲染')}>
               卡通
+            </button>
+            <button type="button" className={style.cakeSeat ? 'is-active' : ''} onClick={() => toggleStyle('cakeSeat', '奶油蛋糕座')}>
+              🍰 蛋糕
             </button>
             <button type="button" className={style.bigHead ? 'is-active' : ''} onClick={() => toggleStyle('bigHead', '大头萌态')}>
               大头
