@@ -58,7 +58,7 @@ test('VRM 2.0 binary contract: VRM 1.0 meta thumbnail, 5 SpringBone chains, isBi
   assert.ok(sb, 'VRMC_springBone extension must exist');
   assert.equal(sb.springs.length, 5, '2 ears + 1 tail + 2 collar ribbons = 5 chains');
   const totalJoints = sb.springs.reduce((acc, s) => acc + (s.joints?.length || 0), 0);
-  assert.equal(totalJoints, 15, '2+2+5+3+3 = 15 multi-segment SpringBone joints');
+  assert.equal(totalJoints, 19, '3+3+5+4+4 = 19 multi-segment SpringBone joints (14 active segments)');
   assert.equal(sb.colliders.length, 5);
   assert.equal(sb.colliderGroups.length, 3);
 

@@ -91,9 +91,9 @@ function formatCountdown(secondsLeft) {
   return `${mm}:${ss}`;
 }
 
-export default function CottonDesktopPet({
-  accountScope = '',
-  companionScope = '',
+function CottonDesktopPetInner({
+  storageKey,
+  prefScope,
   enabled = false,
   suppressed = false,
   hideLauncher = false,
@@ -101,8 +101,6 @@ export default function CottonDesktopPet({
   onOpenHouse,
   onShareToChat,
 }) {
-  const storageKey = petStorageKey(accountScope, companionScope);
-  const prefScope = storageKey || 'guest';
   const savedPrefs = readDesktopPrefs(prefScope);
   const [scale, setScale] = useState(() =>
     Number.isFinite(savedPrefs?.scale) ? Math.max(0.72, Math.min(1.45, savedPrefs.scale)) : 0.94,
@@ -143,6 +141,7 @@ export default function CottonDesktopPet({
   const bubbleTimerRef = useRef(0);
   const dragRef = useRef(null);
   const styleRef = useRef(style);
+  const expressionRef = useRef(expression);
   const gyroRef = useRef(null);
   const gyroTiltRef = useRef({ x: 0, z: 0 });
   const latestVisitRef = useRef(readPetState(petLocalStorage(), storageKey));
@@ -157,6 +156,10 @@ export default function CottonDesktopPet({
   useEffect(() => {
     styleRef.current = style;
   }, [style]);
+
+  useEffect(() => {
+    expressionRef.current = expression;
+  }, [expression]);
 
   const showBubble = useCallback((text, ms = 3200) => {
     setBubble(text);
@@ -213,6 +216,7 @@ export default function CottonDesktopPet({
         }
         runtimeRef.current = instance;
         instance.setVisualStyle?.(styleRef.current);
+        instance.setExpression?.(expressionRef.current);
         setStatus('ready');
         showBubble('汪！拖我身体任意部位拎着玩、甩小球或开陀螺仪让我满屏跑吧～', 4200);
       })
@@ -738,5 +742,32 @@ export default function CottonDesktopPet({
         )}
       </div>
     </div>
+  );
+}
+
+export default function CottonDesktopPet({
+  accountScope = '',
+  companionScope = '',
+  enabled = false,
+  suppressed = false,
+  hideLauncher = false,
+  onSetEnabled,
+  onOpenHouse,
+  onShareToChat,
+}) {
+  const storageKey = petStorageKey(accountScope, companionScope);
+  const prefScope = storageKey || 'guest';
+  return (
+    <CottonDesktopPetInner
+      key={prefScope}
+      storageKey={storageKey}
+      prefScope={prefScope}
+      enabled={enabled}
+      suppressed={suppressed}
+      hideLauncher={hideLauncher}
+      onSetEnabled={onSetEnabled}
+      onOpenHouse={onOpenHouse}
+      onShareToChat={onShareToChat}
+    />
   );
 }

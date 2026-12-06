@@ -276,3 +276,19 @@
   background: rgba(52, 211, 153, 0.22);
   color: #bbf7d0;
 }
+
+@media (max-width: 760px), (pointer: coarse) {
+  .cotton-desktop-menu-trigger {
+    width: 44px;
+    height: 44px;
+    top: 2px;
+    right: 2px;
+  }
+  .cotton-desktop-dock button {
+    min-height: 44px;
+  }
+  .cotton-desktop-subdock button {
+    min-height: 44px;
+    padding: 4px 11px;
+  }
+}

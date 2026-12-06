@@ -74,6 +74,7 @@ function PetVisit({ storageKey, onShare, compact, desktopPetEnabled = false, onT
   const [backdrop, setBackdrop] = useState('sage');
   const [activeTab, setActiveTab] = useState('play');
   const [gyroEnabled, setGyroEnabled] = useState(false);
+  const [stageDragging, setStageDragging] = useState(false);
   const [expression, setExpression] = useState('auto');
   const [zoom, setZoom] = useState(1);
 
@@ -240,6 +241,7 @@ function PetVisit({ storageKey, onShare, compact, desktopPetEnabled = false, onT
     if (picked?.hit === 'ball') {
       event.preventDefault();
       try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* ignore */ }
+      setStageDragging(true);
       runtime.current?.grabBall?.(nx, ny);
       dragRef.current = { mode: 'ball', pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY, lastTime: now, moved: true };
       setNotice('抓住小球啦！甩手扔出去，看小棉花追球～');
@@ -249,6 +251,7 @@ function PetVisit({ storageKey, onShare, compact, desktopPetEnabled = false, onT
     if (picked?.hit === 'pet') {
       event.preventDefault();
       try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* ignore */ }
+      setStageDragging(true);
       dragRef.current = {
         mode: 'pet',
         zone: picked.zone,
@@ -322,6 +325,7 @@ function PetVisit({ storageKey, onShare, compact, desktopPetEnabled = false, onT
     const drag = dragRef.current;
     if (!drag) return;
     dragRef.current = null;
+    setStageDragging(false);
     try { event.currentTarget.releasePointerCapture?.(drag.pointerId); } catch { /* ignore */ }
 
     if (drag.mode === 'ball') {
@@ -350,6 +354,7 @@ function PetVisit({ storageKey, onShare, compact, desktopPetEnabled = false, onT
     if (dragRef.current?.mode === 'ball') runtime.current?.releaseBall?.();
     if (dragRef.current?.mode === 'pet') runtime.current?.setBodyDrag?.({ active: false });
     dragRef.current = null;
+    setStageDragging(false);
     runtime.current?.setGaze?.(0, 0, false);
   }
 
@@ -414,7 +419,7 @@ function PetVisit({ storageKey, onShare, compact, desktopPetEnabled = false, onT
       <div className="cotton-layout">
         <div
           ref={stageRef}
-          className={`cotton-stage${style.night ? ' is-night' : ''}${style.toon ? ' is-toon' : ''}`}
+          className={`cotton-stage${style.night ? ' is-night' : ''}${style.toon ? ' is-toon' : ''}${stageDragging ? ' is-dragging' : ''}`}
           data-backdrop={backdrop}
           onPointerMove={handleStagePointerMove}
           onPointerDown={handleStagePointerDown}

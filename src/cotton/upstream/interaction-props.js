@@ -42,13 +42,13 @@ export class InteractionProps {
     this.ball.add(stripeB);
 
     // Ball floor shadow so 3D bounce height reads instantly!
+    // (Added to this.group after foodBowl so children[1] stays the hidden initial foodBowl prop.)
     this.ballShadow = new THREE.Mesh(
       new THREE.CircleGeometry(ballRadius * 1.15, 24),
       new THREE.MeshBasicMaterial({ color: 0x161214, transparent: true, opacity: 0.36, depthWrite: false }),
     );
     this.ballShadow.rotation.x = -Math.PI / 2;
     this.ballShadow.position.y = 0.003;
-    this.group.add(this.ballShadow);
 
     // 2. Real 3D Dog Food Bowl + Golden Kibble Nuggets + Cute Mini Bone Biscuit (`feed`)
     this.foodBowl = new THREE.Group();
@@ -107,6 +107,7 @@ export class InteractionProps {
     this.boneTreat = boneGroup;
     this.foodBowl.visible = false;
     this.group.add(this.foodBowl);
+    this.group.add(this.ballShadow);
 
     // 3. Real 3D Sky-Blue Water Bowl + Animated Water Surface & Ripples (`drink`)
     this.waterBowl = new THREE.Group();
