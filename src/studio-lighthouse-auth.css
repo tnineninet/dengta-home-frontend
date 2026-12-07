@@ -1,0 +1,312 @@
+/* ==========================================================================
+   DengTa · Studio Lighthouse Editorial AuthGate (v1.1 · Goldfish Hardened)
+   Gallery-grade Coastal Atelier Welcome + Mobile & 280px Clean Stack
+   ========================================================================== */
+
+:root {
+  --sl-auth-serif: "Noto Serif SC", Georgia, "Times New Roman", serif;
+  --sl-auth-whisper: "LXGW WenKai Lite", "Noto Serif SC", serif;
+  --sl-auth-sans: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --sl-auth-mono: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root[data-dengta-font-mode="system"],
+html[data-dengta-low-data="1"] {
+  --sl-auth-serif: Georgia, "Times New Roman", "Songti SC", serif;
+  --sl-auth-whisper: Georgia, "Kaiti SC", serif;
+  --sl-auth-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --sl-auth-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.auth-page {
+  background: #f5f2eb;
+  color: #1e1b18;
+  font-family: var(--sl-auth-sans);
+}
+
+.auth-scene {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 44px 52px;
+  background:
+    radial-gradient(ellipse 85% 60% at 54% 34%, rgba(238, 165, 96, 0.28), transparent 62%),
+    radial-gradient(ellipse 70% 50% at 18% 82%, rgba(92, 132, 178, 0.24), transparent 66%),
+    linear-gradient(160deg, #131c2e 0%, #1c2940 44%, #2d3b52 74%, #444759 100%);
+  color: #f6f1e7;
+}
+
+.auth-scene::before {
+  content: "";
+  position: absolute;
+  inset: 22px;
+  border: 1px solid rgba(246, 241, 231, 0.12);
+  border-radius: 22px;
+  pointer-events: none;
+}
+
+.auth-scene-meta {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  font-family: var(--sl-auth-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(246, 241, 231, 0.7);
+}
+
+.auth-scene-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.auth-scene-dot::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ee9d52;
+  box-shadow: 0 0 12px rgba(238, 157, 82, 0.85);
+}
+
+.auth-lighthouse-stage {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  flex: 1 1 auto;
+  padding: 20px 0;
+}
+
+.auth-lighthouse-art {
+  width: min(440px, 78%);
+  max-height: 360px;
+  height: auto;
+  overflow: visible;
+}
+
+.auth-beam-sweep {
+  animation: auth-beam-glow 5.6s ease-in-out infinite alternate;
+  transform-origin: 180px 104px;
+}
+
+@keyframes auth-beam-glow {
+  0% { opacity: 0.52; }
+  100% { opacity: 0.92; }
+}
+
+.auth-scene-copy {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  z-index: 2;
+  max-width: 520px;
+  gap: 10px;
+  text-shadow: none;
+}
+
+.auth-scene-copy span {
+  font-family: var(--sl-auth-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  color: #f0b875;
+}
+
+.auth-scene-copy strong {
+  font-family: var(--sl-auth-serif);
+  font-size: 36px;
+  font-weight: 500;
+  line-height: 1.42;
+  color: #faf6ee;
+  letter-spacing: 0.015em;
+}
+
+.auth-scene-subcopy {
+  margin: 4px 0 0;
+  font-family: var(--sl-auth-whisper);
+  font-size: 15px;
+  line-height: 1.65;
+  color: rgba(246, 241, 231, 0.76);
+}
+
+/* Right Archival Porcelain Atelier Panel (extra bottom clearance above DownloadAppChip) */
+.auth-panel {
+  border-left: 1px solid rgba(38, 30, 22, 0.11);
+  background: #f8f5ee;
+  box-shadow: -18px 0 48px rgba(17, 23, 36, 0.1);
+  padding-bottom: max(88px, env(safe-area-inset-bottom));
+}
+
+.auth-brand img {
+  width: 52px;
+  height: 52px;
+  border: 1px solid rgba(38, 30, 22, 0.12);
+  border-radius: 14px;
+  box-shadow: 0 6px 18px rgba(30, 24, 18, 0.08);
+}
+
+.auth-kicker {
+  font-family: var(--sl-auth-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  color: #d46032;
+}
+
+.auth-brand h1 {
+  font-family: var(--sl-auth-serif);
+  font-size: 28px;
+  font-weight: 600;
+  color: #1e1b18;
+}
+
+.auth-mode-switch {
+  height: 44px;
+  padding: 4px;
+  border: 1px solid rgba(38, 30, 22, 0.12);
+  border-radius: 12px;
+  background: #eee9df;
+}
+
+.auth-mode-switch button {
+  border-radius: 9px;
+  color: #5c5349;
+  font-weight: 600;
+}
+
+.auth-mode-switch button.active {
+  color: #1e1b18;
+  background: #fffefb;
+  box-shadow: 0 2px 8px rgba(30, 24, 18, 0.08);
+}
+
+.auth-form label > span {
+  color: #4a423a;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.auth-form input {
+  min-height: 46px;
+  padding: 10px 14px;
+  border: 1px solid rgba(38, 30, 22, 0.16);
+  border-radius: 11px;
+  color: #1e1b18;
+  background: #fffefb;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.auth-form input:focus {
+  border-color: #d46032;
+  box-shadow: 0 0 0 3px rgba(212, 96, 50, 0.16);
+}
+
+.auth-primary-button {
+  min-height: 48px;
+  border-radius: 12px;
+  background: #1e1b18;
+  color: #faf7f0;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  box-shadow: 0 10px 24px rgba(30, 24, 18, 0.16);
+  transition: background-color 160ms ease, transform 160ms ease;
+}
+
+.auth-primary-button:hover:not(:disabled) {
+  background: #d46032;
+}
+
+.auth-text-button {
+  color: #5c5349;
+}
+
+.auth-text-button:hover {
+  color: #d46032;
+}
+
+.auth-footnote,
+.auth-security-note {
+  color: #6e655b;
+}
+
+.auth-network-help {
+  border: 1px solid rgba(38, 30, 22, 0.11);
+  border-radius: 12px;
+  background: rgba(255, 254, 251, 0.78);
+  padding: 10px 12px;
+}
+
+.auth-network-help summary {
+  color: #544c44;
+  font-weight: 600;
+}
+
+/* Mobile <= 820px: clean non-overlapping vertical stack (fixes P0-2 overlap with auth.css!) */
+@media (max-width: 820px) {
+  .auth-page {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auth-scene {
+    position: relative;
+    inset: auto;
+    min-height: 236px;
+    padding: 24px 20px;
+    pointer-events: auto;
+  }
+
+  .auth-scene::before {
+    inset: 10px;
+    border-radius: 14px;
+  }
+
+  .auth-lighthouse-stage {
+    padding: 8px 0;
+  }
+
+  .auth-lighthouse-art {
+    width: 176px;
+    max-height: 128px;
+  }
+
+  .auth-scene-copy {
+    display: grid;
+  }
+
+  .auth-scene-copy strong {
+    font-size: 22px;
+  }
+
+  .auth-scene-subcopy {
+    font-size: 13px;
+  }
+
+  .auth-panel {
+    min-height: auto;
+    margin-top: 0;
+    border-left: 0;
+    border-radius: 0;
+    border-top: 1px solid rgba(38, 30, 22, 0.1);
+    padding: 28px 20px max(88px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-beam-sweep {
+    animation: none;
+  }
+}
+
+:root[data-dengta-reduced-motion="true"] .auth-beam-sweep {
+  animation: none;
+}

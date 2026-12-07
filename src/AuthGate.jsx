@@ -7,6 +7,7 @@ import WebInstallButton from "./WebInstallButton.jsx";
 import { flushSettingsBeforeAccountExit, releaseSettingsAccountExit, settingsSaveScope } from "./settings-save-scope.js";
 import { buildSanitizedAuthReceipt, classifyAuthFailureHint } from "./auth-diagnostics.js";
 import { copyDiagnosticText } from "./client-diagnostics.js";
+import "./studio-lighthouse-auth.css";
 
 function browserEmailRedirectUrl() {
   return resolveEmailRedirectUrl({
@@ -320,9 +321,75 @@ export function AuthScreen({
   return (
     <main className="auth-page">
       <div className="auth-scene" aria-hidden="true">
+        <div className="auth-scene-meta">
+          <span className="auth-scene-dot">STUDIO LIGHTHOUSE</span>
+          <span>COASTAL ATELIER · 24H</span>
+        </div>
+
+        <div className="auth-lighthouse-stage">
+          <svg className="auth-lighthouse-art" viewBox="0 0 360 280" fill="none">
+            <defs>
+              <linearGradient id="slBeamRight" x1="180" y1="104" x2="352" y2="62" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#F5C384" stopOpacity="0.58" />
+                <stop offset="65%" stopColor="#EFA257" stopOpacity="0.16" />
+                <stop offset="100%" stopColor="#EFA257" stopOpacity="0" />
+              </linearGradient>
+              <linearGradient id="slBeamLeft" x1="180" y1="104" x2="12" y2="128" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#F5C384" stopOpacity="0.34" />
+                <stop offset="70%" stopColor="#9AB8E0" stopOpacity="0.08" />
+                <stop offset="100%" stopColor="#9AB8E0" stopOpacity="0" />
+              </linearGradient>
+              <radialGradient id="slLanternGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(180 104) rotate(90) scale(44)">
+                <stop offset="0%" stopColor="#FFF4DC" stopOpacity="0.95" />
+                <stop offset="35%" stopColor="#EE9D52" stopOpacity="0.36" />
+                <stop offset="100%" stopColor="#EE9D52" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+
+            {/* Subtle celestial orbit arcs */}
+            <circle cx="180" cy="148" r="118" stroke="rgba(246,241,231,0.09)" strokeDasharray="3 6" />
+            <circle cx="180" cy="148" r="82" stroke="rgba(246,241,231,0.07)" />
+
+            {/* Fresnel optical light beams */}
+            <g className="auth-beam-sweep">
+              <path d="M180 96 L354 38 L354 134 L180 112 Z" fill="url(#slBeamRight)" />
+              <path d="M180 98 L10 82 L10 154 L180 110 Z" fill="url(#slBeamLeft)" />
+              <circle cx="180" cy="104" r="44" fill="url(#slLanternGlow)" />
+            </g>
+
+            {/* Coastal horizon & calm waves */}
+            <path d="M24 236 H336" stroke="rgba(246,241,231,0.22)" strokeWidth="1" />
+            <path d="M72 248 Q126 242 180 248 T288 248" stroke="rgba(246,241,231,0.16)" strokeWidth="1.1" strokeLinecap="round" />
+            <path d="M108 260 Q144 256 180 260 T252 260" stroke="rgba(240,184,117,0.22)" strokeWidth="1" strokeLinecap="round" />
+
+            {/* Architectural headland base */}
+            <path d="M126 236 C138 220 156 216 180 216 C204 216 222 220 234 236 Z" fill="rgba(246,241,231,0.09)" stroke="rgba(246,241,231,0.28)" strokeWidth="1.2" />
+
+            {/* Tapered Lighthouse Tower */}
+            <path d="M161 124 L152 216 H208 L199 124 Z" fill="rgba(246,241,231,0.08)" stroke="#F6F1E7" strokeWidth="1.5" strokeLinejoin="round" />
+            {/* Signature Vermilion-Amber Gallery Band */}
+            <path d="M158.5 154 H201.5 L203 170 H157 Z" fill="rgba(238,157,82,0.28)" stroke="rgba(240,184,117,0.75)" strokeWidth="1.1" />
+            {/* Tiny warm lit atelier window */}
+            <rect x="176" y="182" width="8" height="14" rx="4" fill="#F5C384" fillOpacity="0.88" />
+
+            {/* Gallery Balcony & Lantern Room */}
+            <path d="M151 124 H209" stroke="#F6F1E7" strokeWidth="2" strokeLinecap="round" />
+            <rect x="165" y="92" width="30" height="32" rx="3" fill="rgba(255,244,220,0.14)" stroke="#F6F1E7" strokeWidth="1.5" />
+            {/* Fresnel Lens Core */}
+            <circle cx="180" cy="106" r="7.5" fill="#FFF4DC" />
+            <circle cx="180" cy="106" r="3.5" fill="#EE9D52" />
+            {/* Dome Cupola & Finial */}
+            <path d="M162 92 C164 78 172 72 180 72 C188 72 196 78 198 92 Z" fill="rgba(238,157,82,0.34)" stroke="#F6F1E7" strokeWidth="1.5" />
+            <path d="M180 62 V72" stroke="#F6F1E7" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </div>
+
         <div className="auth-scene-copy">
           <span>DengTa Home</span>
           <strong>每个人，都有一盏只为自己亮着的灯。</strong>
+          <p className="auth-scene-subcopy">
+            昼夜流转的海角画室、一直在桌边摇尾巴的小棉花，与只属于你们的安静房间。
+          </p>
         </div>
       </div>
 

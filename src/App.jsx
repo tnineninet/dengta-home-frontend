@@ -177,6 +177,8 @@ import { isRandomMusicRequest } from "./music-request-intent.js";
 import CelestialBackdrop from "./CelestialBackdrop";
 import LegacyCoastBackdrop from "./LegacyCoastBackdrop";
 import SunGlassTimeDeck from "./SunGlassTimeDeck";
+import StudioLighthouseRail from "./StudioLighthouseRail.jsx";
+import "./studio-lighthouse.css";
 import FeatureAtmosphere from "./FeatureAtmosphere";
 import RainbowAgentMark from "./RainbowAgentMark";
 import SettingsFlowField from "./SettingsFlowField";
@@ -1862,6 +1864,39 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       return false;
     }
   });
+  const [studioDrawerExpanded, setStudioDrawerExpanded] = useState(() => {
+    try {
+      return readAccountStorage(globalThis.localStorage, "dengta:studio-rail-expanded:v1", accountStorageScope) === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- sync account-scoped drawer preference on account switch
+      setStudioDrawerExpanded(
+        readAccountStorage(globalThis.localStorage, "dengta:studio-rail-expanded:v1", accountStorageScope) === "1",
+      );
+    } catch {
+      setStudioDrawerExpanded(false);
+    }
+  }, [accountStorageScope]);
+  const toggleStudioDrawer = useCallback(() => {
+    setStudioDrawerExpanded((current) => {
+      const next = !current;
+      try {
+        writeAccountStorage(
+          globalThis.localStorage,
+          "dengta:studio-rail-expanded:v1",
+          accountStorageScope,
+          next ? "1" : "0",
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, [accountStorageScope]);
   const toggleCottonDesktopPet = useCallback((next) => {
     setCottonDesktopPetEnabled((current) => {
       const value = typeof next === "boolean" ? next : !current;
@@ -11921,6 +11956,8 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       className={`app-shell${
         chatSkinPreferences.reduceMotion ? " reduce-chat-motion" : ""
       }${isSettingsOpen ? " is-settings-open" : ""}${isSidebarOpen ? " is-sidebar-open" : ""}`}
+      data-studio-shell="lighthouse"
+      data-studio-rail={studioDrawerExpanded ? "expanded" : "collapsed"}
       data-chat-skin={chatSkinPreferences.skin}
       data-ornament-activity={chatSkinPreferences.ornamentActivity}
       data-chat-streaming={isSending ? "true" : "false"}
@@ -11974,11 +12011,27 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         />
       )}
 
+      <StudioLighthouseRail
+        activeView={activeView}
+        drawerExpanded={studioDrawerExpanded}
+        drawerId="studio-sidebar-drawer"
+        isOnline={isOnline}
+        isCreatingSession={isCreatingSession}
+        commandPaletteOpen={commandPaletteOpen}
+        isSettingsOpen={isSettingsOpen}
+        onToggleDrawer={toggleStudioDrawer}
+        onNavigate={changeView}
+        onNewChat={createSession}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onOpenSettings={openSettingsPanel}
+      />
+
       <aside
+          id="studio-sidebar-drawer"
           ref={sidebarRef}
           className={`sidebar ${isSidebarOpen ? "open" : ""}`}
-          inert={!isSidebarOpen && compactSidebar ? true : undefined}
-          aria-hidden={!isSidebarOpen && compactSidebar ? "true" : undefined}
+          inert={(compactSidebar ? !isSidebarOpen : !studioDrawerExpanded) ? true : undefined}
+          aria-hidden={(compactSidebar ? !isSidebarOpen : !studioDrawerExpanded) ? "true" : undefined}
         >
         <div className="brand">
           <span className="brand-icon">D</span>
@@ -12279,7 +12332,10 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
             onInteract={handleCompanionInteraction}
             onListenTogether={() => { setTogetherEntryMode("music"); changeView("music"); }}
             onWatchTogether={() => { setTogetherEntryMode("external"); changeView("together"); }}
-            onOpenNavigation={() => setIsSidebarOpen(true)}
+            onOpenNavigation={() => {
+              if (compactSidebar) setIsSidebarOpen(true);
+              else setStudioDrawerExpanded(true);
+            }}
             onOpenSettings={openSettingsPanel}
             onStartBuiltInMusic={() => void startBuiltInNowPlaying?.()}
             onOpenMusicStudio={() => changeView("music-studio")}
