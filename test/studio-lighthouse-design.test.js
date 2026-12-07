@@ -46,9 +46,11 @@ test("Studio Lighthouse CSS enforces force-mobile, short-landscape, zero-blur, D
   // P1-6: Multi-bubble outer wrapper excluded from single-bubble card chrome
   assert.match(css, /\.message-row\.assistant \.message-bubble:not\(\.message-bubble--multi\)/);
 
-  // P1-7: Semantic alert pills & NowPlaying card preserved
+  // P1-7: Semantic alert pills & NowPlaying card preserved, and non-expanded high/low-energy status shell never receives a fixed left offset!
   assert.match(css, /\.sun-glass-liquid-capsule-toggle:not\(\.has-now-playing\)/);
   assert.match(css, /\.di-satellite-pill:not\(\.is-alert\)/);
+  assert.match(css, /\.sun-glass-floating-status-shell\.high-energy:not\(\.expanded\)[\s\S]*?left:\s*auto !important;/);
+  assert.match(css, /\.main-panel\.view-chat \.chat-presence-stack[\s\S]*?backdrop-filter:\s*none !important;/);
 
   // P1-8 & P2-12: Night CottonPet close button contrast, WCAG AA muted ink, system/low-data font gate, reduced motion
   assert.match(css, /:root\[data-dengta-appearance="night"\] \.app-shell\[data-studio-shell="lighthouse"\] \.cotton-desktop-menu-trigger\.is-open/);

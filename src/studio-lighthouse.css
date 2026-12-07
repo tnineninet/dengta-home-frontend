@@ -309,11 +309,41 @@ html[data-dengta-force-mobile="true"] .sl-rail {
     box-shadow: var(--sl-shadow-md) !important;
   }
 
-  /* Center desktop CompanionStatus floating panel inside the main workspace area so it never overlaps the expanded drawer */
+  /* Keep collapsed desktop CompanionStatus strictly in-flow & dead-center
+     even when .high-energy or .low-energy is active (prevents relative left-offset blowout!). */
+  :root:not([data-dengta-force-mobile="true"]) .app-shell[data-studio-shell="lighthouse"] .main-panel.view-chat .chat-presence-stack {
+    margin: 0 !important;
+    padding: 10px 16px 8px !important;
+    gap: 8px !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  :root:not([data-dengta-force-mobile="true"]) .app-shell[data-studio-shell="lighthouse"] .main-panel.view-chat .message-list {
+    padding-top: 12px !important;
+    background: transparent !important;
+  }
+
+  :root:not([data-dengta-force-mobile="true"]) .app-shell[data-studio-shell="lighthouse"] .main-panel.view-chat .companion-status.sun-glass-floating-status-shell:not(.expanded),
+  :root:not([data-dengta-force-mobile="true"]) .app-shell[data-studio-shell="lighthouse"] .main-panel.view-chat .companion-status.sun-glass-floating-status-shell.high-energy:not(.expanded),
+  :root:not([data-dengta-force-mobile="true"]) .app-shell[data-studio-shell="lighthouse"] .main-panel.view-chat .companion-status.sun-glass-floating-status-shell.low-energy:not(.expanded) {
+    position: relative !important;
+    inset: auto !important;
+    top: auto !important;
+    left: auto !important;
+    right: auto !important;
+    margin-inline: auto !important;
+    transform: none !important;
+  }
+
+  /* Center ONLY fixed expanded overlays inside the main workspace area so they never overlap the expanded drawer */
   :root:not([data-dengta-force-mobile="true"]) .app-shell[data-studio-shell="lighthouse"] .sun-glass-floating-status-panel,
-  :root:not([data-dengta-force-mobile="true"]) .app-shell[data-studio-shell="lighthouse"] .sun-glass-floating-status-shell.expanded,
-  :root:not([data-dengta-force-mobile="true"]) .app-shell[data-studio-shell="lighthouse"] .sun-glass-floating-status-shell.high-energy,
-  :root:not([data-dengta-force-mobile="true"]) .app-shell[data-studio-shell="lighthouse"] .sun-glass-floating-status-shell.low-energy {
+  :root:not([data-dengta-force-mobile="true"]) .app-shell[data-studio-shell="lighthouse"] .sun-glass-floating-status-shell.expanded {
     left: max(calc(var(--sl-left-offset, 62px) + 12px), calc(var(--sl-left-offset, 62px) + (100vw - var(--sl-left-offset, 62px)) / 2 - 220px)) !important;
   }
 }
@@ -736,6 +766,10 @@ html[data-dengta-force-mobile="true"] .sl-rail {
    5. Editorial Private-Letter Chat Stream & Tactile Composer Island
       Properly excludes .message-bubble--multi outer wrapper!
    -------------------------------------------------------------------------- */
+
+.app-shell[data-studio-shell="lighthouse"] .main-panel.view-chat .message-list {
+  background: transparent !important;
+}
 
 .app-shell[data-studio-shell="lighthouse"] .main-panel.view-chat .message-list-content {
   max-width: 820px;
