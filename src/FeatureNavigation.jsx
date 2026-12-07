@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
 import "./feature-navigation.css";
 import SearchHistoryChips from "./SearchHistoryChips.jsx";
@@ -33,7 +33,7 @@ function badgeText(badge) {
   return count > 99 ? "99+" : String(count);
 }
 
-export default function FeatureNavigation({ items = [], activeView, onNavigate, historyScope = "", badges = {} }) {
+function FeatureNavigation({ items = [], activeView, onNavigate, historyScope = "", badges = {} }) {
   const [search, setSearch] = useState("");
   const [collapsed, setCollapsed] = useState(() => readCollapsedGroups(historyScope));
   const searchRef = useRef(null);
@@ -160,3 +160,5 @@ export default function FeatureNavigation({ items = [], activeView, onNavigate, 
     </nav>
   </div>;
 }
+
+export default memo(FeatureNavigation);

@@ -169,7 +169,7 @@ import {
   writeInstantChatSnapshot,
 } from "./chat-history-cache.js";
 import { appendActivityDraft } from "./chat-activities.js";
-import { useChatDraft } from "./use-chat-draft.js";
+import { useChatDraftStore, useChatDraftTextWhen } from "./use-chat-draft.js";
 import ChatBackground from "./ChatBackground";
 import MusicChatCard from "./MusicChatCard.jsx";
 import { fetchEarlyMusicCard, extractMusicRequest } from "./music-chat-preview.js";
@@ -1290,7 +1290,14 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   const [historyLoadState, setHistoryLoadState] = useState(null);
   const [historyRetryRevision, setHistoryRetryRevision] = useState(0);
   const historyLoadPendingRef = useRef(false);
-  const [message, setMessage, setSessionDraft, moveSessionDraft] = useChatDraft(accountStorageScope, companionScope, activeSessionId);
+  const {
+    store: messageDraftStore,
+    hasText: hasDraftMessage,
+    getSnapshot: getDraftMessage,
+    set: setMessage,
+    setSession: setSessionDraft,
+    move: moveSessionDraft,
+  } = useChatDraftStore(accountStorageScope, companionScope, activeSessionId);
   const [messageReference, setMessageReference] = useState(null);
   const [turnContext, setTurnContext] = useState("");
   const [expressiveChatEnabled, setExpressiveChatEnabled] = useState(() => {
@@ -1944,7 +1951,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     if (!text || !shouldAutoOpenReplyOptions(latest)) return undefined;
     // Never interrupt an in-progress draft: opening a popover while the user
     // is typing would steal the first input event and close the sheet.
-    if (String(message).trim()) return undefined;
+    if (hasDraftMessage) return undefined;
     const messageId = String(latest.id || "");
     if (!messageId || replyOptionsAutoRef.current === messageId) {
       return undefined;
@@ -1976,7 +1983,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       void openReplyOptions();
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [messages, isSending, isCompanionResponding, activeSessionId, message]);
+  }, [messages, isSending, isCompanionResponding, activeSessionId, hasDraftMessage]);
   useEffect(() => {
     if (!isSidebarOpen || !compactSidebar) return undefined;
     const sidebar = sidebarRef.current;
@@ -2030,9 +2037,24 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   });
   const settingsScrollIdleTimerRef = useRef(null);
   const messageInputRef = useRef(null);
+  // Keep the uncontrolled composer <textarea> synchronized with external draft
+  // changes (session switch, send clear, suggestions, voice, pet shares) while
+  // avoiding full App.jsx re-renders on every character typed.
   useLayoutEffect(() => {
-    resizeComposerInput(messageInputRef.current);
-  }, [message, activeView]);
+    const syncInput = (forceResize = false) => {
+      const input = messageInputRef.current;
+      if (!input) return;
+      const nextValue = messageDraftStore.getSnapshot();
+      if (input.value !== nextValue) {
+        input.value = nextValue;
+        resizeComposerInput(input);
+      } else if (forceResize) {
+        resizeComposerInput(input);
+      }
+    };
+    syncInput(true);
+    return messageDraftStore.subscribe(() => syncInput(false));
+  }, [messageDraftStore, activeView]);
   useLayoutEffect(() => {
     const input = messageInputRef.current;
     if (!input) return undefined;
@@ -2268,11 +2290,15 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     voicePlaybackMode === VOICE_PLAYBACK_MODES.expressive &&
     voiceService.expressiveAvailable;
   const activeChatModel = selectedChatModel || settings.model;
+  const retryDraftMessage = useChatDraftTextWhen(
+    messageDraftStore,
+    Boolean(pendingChatClientMessageRef.current),
+  );
   const chatRetryReady = canRetryChatClientMessage(
     pendingChatClientMessageRef.current,
     {
       sessionId: activeSessionId,
-      message: message.trim(),
+      message: retryDraftMessage,
       turnContext: turnContext.trim(),
       messageReference,
       attachments: chatAttachments,
@@ -6316,7 +6342,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       arguments[0] && typeof arguments[0] === "object" ? arguments[0] : {};
     const preserveComposer = options?.preserveComposer === true;
     const skipLiveVisuals = options?.skipLiveVisuals === true;
-    const text = String(options?.text ?? message).trim();
+    const text = String(options?.text ?? getDraftMessage()).trim();
     const turnContextDraftAtRequest = String(
       options?.turnContext ?? turnContextRef.current,
     );
@@ -9092,8 +9118,10 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
             />
             <textarea
               ref={messageInputRef}
-              value={message}
-              onChange={(event) => setMessage(event.target.value)}
+              onChange={(event) => {
+                setMessage(event.target.value);
+                resizeComposerInput(event.target);
+              }}
               onFocus={() => {
                 setIsComposerInputFocused(true);
                 const next = transitionComposerOverlays(
@@ -9256,7 +9284,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
                   isCompanionResponding ||
                   isVoiceInputBusy ||
                   (!isSending &&
-                    !message.trim() &&
+                    !hasDraftMessage &&
                     chatAttachments.length === 0)
                 }
               >
@@ -11940,7 +11968,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     Number(startupConnection.nextRetryDelayMs || 0) / 1_000,
   );
   const providerSetup = providerSetupHint(providerStatus);
-  const navigationBadges = {
+  const navigationBadges = useMemo(() => ({
     chat: navigationUnread.chat > 0
       ? { count: navigationUnread.chat, label: `聊天，${navigationUnread.chat} 条新消息` }
       : undefined,
@@ -11948,7 +11976,69 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       ? { count: achievementPopup.items.length, label: `成就，${achievementPopup.items.length} 个新纪念` }
       : undefined,
     takeout: { action: true },
-  };
+  }), [navigationUnread.chat, activeView, achievementPopup.visible, achievementPopup.items.length]);
+
+  const shellActionsRef = useRef(null);
+  useLayoutEffect(() => {
+    shellActionsRef.current = {
+      changeView,
+      createSession,
+      openSettingsPanel,
+      startBuiltInNowPlaying,
+    };
+  });
+  const handleRailNavigate = useCallback((view) => shellActionsRef.current?.changeView(view), []);
+  const handleRailNewChat = useCallback(() => shellActionsRef.current?.createSession(), []);
+  const handleRailOpenSettings = useCallback(() => shellActionsRef.current?.openSettingsPanel(), []);
+  const handleOpenCommandPalette = useCallback(() => setCommandPaletteOpen(true), []);
+  const handleListenTogether = useCallback(() => {
+    setTogetherEntryMode("music");
+    shellActionsRef.current?.changeView("music");
+  }, []);
+  const handleWatchTogether = useCallback(() => {
+    setTogetherEntryMode("external");
+    shellActionsRef.current?.changeView("together");
+  }, []);
+  const handleOpenNavigation = useCallback(() => {
+    if (compactSidebar) setIsSidebarOpen(true);
+    else setStudioDrawerExpanded(true);
+  }, [compactSidebar]);
+  const handleStartBuiltInMusic = useCallback(() => {
+    void shellActionsRef.current?.startBuiltInNowPlaying?.();
+  }, []);
+  const handleOpenMusicStudio = useCallback(() => shellActionsRef.current?.changeView("music-studio"), []);
+  const handleOpenTakeout = useCallback(() => setIsTakeoutOpen(true), []);
+  const handleOpenMedical = useCallback(() => shellActionsRef.current?.changeView("medical"), []);
+  const handleOpenKnowledge = useCallback(() => shellActionsRef.current?.changeView("knowledge"), []);
+  const handleOpenErrorLogs = useCallback(() => {
+    shellActionsRef.current?.openSettingsPanel();
+    setSettingsCategory("logs");
+  }, []);
+  const handleOpenCottonHouse = useCallback(() => shellActionsRef.current?.changeView("cotton"), []);
+  const handleShareCottonToChat = useCallback((text) => {
+    setMessage((current) => (current ? `${current}\n${text}` : text));
+    shellActionsRef.current?.changeView("chat");
+  }, [setMessage]);
+
+  const companionNowPlaying = useMemo(() => {
+    if (nowPlaying) return nowPlaying;
+    if (
+      coWatchSession?.status === "active" &&
+      coWatchSession?.sessionMode === "listening" &&
+      coWatchSession?.playbackState === "playing" &&
+      coWatchSession?.title
+    ) {
+      return {
+        title: coWatchSession.title,
+        artist: "一起听",
+        isPlaying: coWatchSession.playbackState === "playing",
+        playbackStateKnown: true,
+        source: "cowatch",
+        readOnly: true,
+      };
+    }
+    return null;
+  }, [nowPlaying, coWatchSession?.status, coWatchSession?.sessionMode, coWatchSession?.playbackState, coWatchSession?.title]);
 
   return (
     <SmartTooltipProvider>
@@ -12020,10 +12110,10 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         commandPaletteOpen={commandPaletteOpen}
         isSettingsOpen={isSettingsOpen}
         onToggleDrawer={toggleStudioDrawer}
-        onNavigate={changeView}
-        onNewChat={createSession}
-        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-        onOpenSettings={openSettingsPanel}
+        onNavigate={handleRailNavigate}
+        onNewChat={handleRailNewChat}
+        onOpenCommandPalette={handleOpenCommandPalette}
+        onOpenSettings={handleRailOpenSettings}
       />
 
       <aside
@@ -12051,7 +12141,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
           ×
         </button>
 
-        <FeatureNavigation items={navItems} activeView={activeView} onNavigate={changeView} historyScope={privateMediaScope} badges={navigationBadges} />
+        <FeatureNavigation items={navItems} activeView={activeView} onNavigate={handleRailNavigate} historyScope={privateMediaScope} badges={navigationBadges} />
 
         <div className="session-heading">
           <button
@@ -12330,37 +12420,19 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
             onChange={setCompanionStatus}
             onExpandedChange={handleStatusPanelExpandedChange}
             onInteract={handleCompanionInteraction}
-            onListenTogether={() => { setTogetherEntryMode("music"); changeView("music"); }}
-            onWatchTogether={() => { setTogetherEntryMode("external"); changeView("together"); }}
-            onOpenNavigation={() => {
-              if (compactSidebar) setIsSidebarOpen(true);
-              else setStudioDrawerExpanded(true);
-            }}
-            onOpenSettings={openSettingsPanel}
-            onStartBuiltInMusic={() => void startBuiltInNowPlaying?.()}
-            onOpenMusicStudio={() => changeView("music-studio")}
+            onListenTogether={handleListenTogether}
+            onWatchTogether={handleWatchTogether}
+            onOpenNavigation={handleOpenNavigation}
+            onOpenSettings={handleRailOpenSettings}
+            onStartBuiltInMusic={handleStartBuiltInMusic}
+            onOpenMusicStudio={handleOpenMusicStudio}
             takeoutTask={takeoutTask?.scope === privateMediaScope ? takeoutTask : null}
-            onOpenTakeout={() => setIsTakeoutOpen(true)}
-            onOpenMedical={() => changeView("medical")}
-            onOpenKnowledge={() => changeView("knowledge")}
+            onOpenTakeout={handleOpenTakeout}
+            onOpenMedical={handleOpenMedical}
+            onOpenKnowledge={handleOpenKnowledge}
             errorCount={readOperationFailures(diagnosticScopeKey(accountStorageScope, companionScope)).length}
-            onOpenErrorLogs={() => { openSettingsPanel(); setSettingsCategory("logs"); }}
-            nowPlaying={
-              nowPlaying ||
-              (coWatchSession?.status === "active" &&
-              coWatchSession?.sessionMode === "listening" &&
-              coWatchSession?.playbackState === "playing" &&
-              coWatchSession?.title
-                ? {
-                    title: coWatchSession.title,
-                    artist: "一起听",
-                    isPlaying: coWatchSession.playbackState === "playing",
-                    playbackStateKnown: true,
-                    source: "cowatch",
-                    readOnly: true,
-                  }
-                : null)
-            }
+            onOpenErrorLogs={handleOpenErrorLogs}
+            nowPlaying={companionNowPlaying}
             nowPlayingBusy={nowPlayingBusy}
             onNowPlayingPlayPause={handleNowPlayingPlayPause}
             onNowPlayingNext={handleNowPlayingNext}
@@ -12567,7 +12639,8 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
                 pendingWakeWordTriggeredRef.current = true;
               }
               if (autoSend) {
-                const combined = message ? `${message.trim()} ${chunk}` : chunk;
+                const currentDraft = getDraftMessage();
+                const combined = currentDraft ? `${currentDraft.trim()} ${chunk}` : chunk;
                 void sendMessage({ text: combined });
               } else {
                 setMessage((prev) => (prev ? `${prev.trimEnd()} ${chunk}` : chunk));
@@ -12819,11 +12892,8 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
           suppressed={activeView === "cotton" || isSettingsOpen || Boolean(imageViewer)}
           hideLauncher={activeView === "chat"}
           onSetEnabled={toggleCottonDesktopPet}
-          onOpenHouse={() => changeView("cotton")}
-          onShareToChat={(text) => {
-            setMessage((current) => (current ? `${current}\n${text}` : text));
-            changeView("chat");
-          }}
+          onOpenHouse={handleOpenCottonHouse}
+          onShareToChat={handleShareCottonToChat}
         />
       </Suspense>
     </div>

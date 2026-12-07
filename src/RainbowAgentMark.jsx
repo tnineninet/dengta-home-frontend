@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 
 // The 288-frame, 426KB animated WebP is too expensive to decode continuously
 // (especially on Android). Use a 15KB static first frame by default and only
 // start the animation on pointer hover, where it is a deliberate interaction.
-export default function RainbowAgentMark() {
+function RainbowAgentMark() {
   const [animate, setAnimate] = useState(false);
 
   function startAnimation(event) {
@@ -43,3 +43,5 @@ export default function RainbowAgentMark() {
     </span>
   );
 }
+
+export default memo(RainbowAgentMark);

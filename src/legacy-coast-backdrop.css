@@ -84,7 +84,6 @@
   box-shadow:
     0 0 38px 12px rgb(255 239 202 / 0.55),
     0 0 120px 46px rgb(255 220 160 / 0.24);
-  filter: blur(0.3px);
   transition:
     left 1.8s linear,
     top 1.8s linear,
@@ -237,7 +236,7 @@
 
 @media (max-width: 600px) {
   .legacy-coast-cloud {
-    filter: blur(12px);
+    opacity: 0.72;
   }
 }
 

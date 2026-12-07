@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   CircleDot,
   Compass,
@@ -751,7 +751,7 @@ function CottonDesktopPetInner({
   );
 }
 
-export default function CottonDesktopPet({
+const CottonDesktopPet = memo(function CottonDesktopPet({
   accountScope = '',
   companionScope = '',
   enabled = false,
@@ -776,4 +776,6 @@ export default function CottonDesktopPet({
       onShareToChat={onShareToChat}
     />
   );
-}
+});
+
+export default CottonDesktopPet;

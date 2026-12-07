@@ -58,23 +58,8 @@
     -webkit-backdrop-filter: blur(12px) saturate(1.16) !important;
   }
 }
-@media (max-width: 820px) {
-  .celestial-chromatic-light {
-    filter: blur(12px) saturate(1.16) !important;
-  }
-  .celestial-horizon-glow {
-    filter: blur(10px) !important;
-  }
-  .celestial-milky-way {
-    filter: blur(8px) saturate(1.12) !important;
-  }
-  .celestial-aura {
-    filter: blur(8px) saturate(1.2) !important;
-  }
-  .celestial-sunset-glow {
-    filter: blur(12px) saturate(1.16) !important;
-  }
-}
+/* Full-viewport celestial gradient layers already fade cleanly to transparent;
+   avoid mobile !important filter: blur() offscreen GPU render targets. */
 
 /* Quick-start music controls: the random switch and the start action must be
    visible before the long import/provider sections, and not resize while the

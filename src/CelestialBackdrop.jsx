@@ -157,13 +157,36 @@ function usePrototypeAtmosphere({ starsRef, cloudsRef, weatherRef, sky, mode, ra
     let cloudsHasPaint = false;
     let weatherHasPaint = false;
 
+    const shrinkCanvas = (canvas) => {
+      if (!canvas) return;
+      if (canvas.width !== 1) canvas.width = 1;
+      if (canvas.height !== 1) canvas.height = 1;
+    };
+
     const resize = () => {
-      starsRatio = sizeCanvas(starsCanvas, compact ? 1 : 1.25);
-      cloudRatio = sizeCanvas(cloudCanvas, compact ? 1 : 1.25);
-      sizeCanvas(weatherCanvas, compact ? 1 : 1.25);
-      starsHasPaint = true;
-      cloudsHasPaint = true;
-      weatherHasPaint = true;
+      const nightActiveNow = clamp(skyRef.current.night) > 0.05;
+      const cloudActiveNow = mode === "cloudy" || wetWeather;
+      if (nightActiveNow) {
+        starsRatio = sizeCanvas(starsCanvas, compact ? 1 : 1.25);
+        starsHasPaint = true;
+      } else {
+        shrinkCanvas(starsCanvas);
+        starsHasPaint = false;
+      }
+      if (cloudActiveNow) {
+        cloudRatio = sizeCanvas(cloudCanvas, compact ? 1 : 1.25);
+        cloudsHasPaint = true;
+      } else {
+        shrinkCanvas(cloudCanvas);
+        cloudsHasPaint = false;
+      }
+      if (wetWeather) {
+        sizeCanvas(weatherCanvas, compact ? 1 : 1.25);
+        weatherHasPaint = true;
+      } else {
+        shrinkCanvas(weatherCanvas);
+        weatherHasPaint = false;
+      }
       starPoints = Array.from({ length: compact ? 70 : 110 }, (_, index) => ({
         x: ((index * 73) % 997) / 997,
         y: (((index * 137 + 31) % 719) / 719) * 0.82,
@@ -226,11 +249,14 @@ function usePrototypeAtmosphere({ starsRef, cloudsRef, weatherRef, sky, mode, ra
 
     const paint = (now) => {
       const currentSky = skyRef.current;
-      const width = starsCanvas.width / starsRatio;
-      const height = starsCanvas.height / starsRatio;
       const nightStrength = clamp(currentSky.night);
 
       if (nightStrength > 0.05) {
+        if (starsCanvas.width <= 1 || starsCanvas.height <= 1) {
+          starsRatio = sizeCanvas(starsCanvas, compact ? 1 : 1.25);
+        }
+        const width = starsCanvas.width / starsRatio;
+        const height = starsCanvas.height / starsRatio;
         starsContext.setTransform(starsRatio, 0, 0, starsRatio, 0, 0);
         starsContext.clearRect(0, 0, width, height);
         starsHasPaint = true;
@@ -300,8 +326,11 @@ function usePrototypeAtmosphere({ starsRef, cloudsRef, weatherRef, sky, mode, ra
         }
         starsContext.restore();
       } else if (starsHasPaint) {
+        const width = starsCanvas.width / starsRatio;
+        const height = starsCanvas.height / starsRatio;
         starsContext.setTransform(starsRatio, 0, 0, starsRatio, 0, 0);
         starsContext.clearRect(0, 0, width, height);
+        shrinkCanvas(starsCanvas);
         starsHasPaint = false;
       }
 
@@ -468,6 +497,16 @@ function CelestialBackdrop({
       (Number(nav?.deviceMemory) || 8) <= 4,
     );
   }, []);
+  // Default to the crisp static WebP coastal artwork so Chromium does not continuously
+  // decode MP4 frames behind a 4-layer CSS mask-composite shader. Users can opt back in
+  // via localStorage ("dengta:coast-video-enabled:v1" = "1").
+  const coastVideoEnabled = useMemo(() => {
+    try {
+      return globalThis.localStorage?.getItem("dengta:coast-video-enabled:v1") === "1";
+    } catch {
+      return false;
+    }
+  }, []);
   const minute = Number.isFinite(snapshot.minute)
     ? snapshot.minute
     : snapshot.hour * 60;
@@ -534,7 +573,11 @@ function CelestialBackdrop({
       style={style}
     >
       {!isLumen && (
-        <CoastVideoBackdrop sky={sky} weatherMode={weatherMode} reducedMotion={reduceMotion || lowPower} />
+        <CoastVideoBackdrop
+          sky={sky}
+          weatherMode={weatherMode}
+          reducedMotion={reduceMotion || lowPower || !coastVideoEnabled}
+        />
       )}
       <div className="celestial-lumen-veil" />
       <canvas className="celestial-stars-canvas" ref={starsRef} />

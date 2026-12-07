@@ -443,7 +443,7 @@
       #ff7569 78%,
       #ca55d7
     );
-    filter: blur(2.5px) saturate(1.25);
+    opacity: 0.72;
     animation: sun-glass-liquid-color-crossing 8.5s
       cubic-bezier(0.56, 0.08, 0.42, 0.96) infinite alternate;
   }
@@ -1940,8 +1940,7 @@
     #7352ff 100%
   );
   background-size: 180% 100%;
-  filter: blur(3px) saturate(1.52) brightness(1.12);
-  opacity: 0.96;
+  opacity: 0.86;
   pointer-events: none;
   animation:
     sun-glass-liquid-color-crossing 5.8s
@@ -1972,11 +1971,9 @@
   background: linear-gradient(
     105deg,
     transparent 15%,
-    rgb(255 255 255 / 0.94) 43%,
+    rgb(255 255 255 / 0.82) 43%,
     transparent 68%
   );
-  filter: blur(2px);
-  mix-blend-mode: screen;
   animation: sun-glass-rainbow-shimmer 2.35s ease-in-out infinite;
 }
 
@@ -2501,15 +2498,16 @@
   }
 }
 
+/* Compositor-only breathe: avoids per-frame GPU Gaussian blur re-rasterization */
 @keyframes sun-glass-rainbow-breathe {
   0%,
   100% {
-    filter: blur(3px) saturate(1.42) brightness(1.02);
-    transform: scaleY(0.9);
+    opacity: 0.78;
+    transform: scaleY(0.92);
   }
   50% {
-    filter: blur(4px) saturate(1.72) brightness(1.22);
-    transform: scaleY(1.08);
+    opacity: 0.98;
+    transform: scaleY(1.06);
   }
 }
 
@@ -3615,11 +3613,10 @@
   .main-panel.view-chat .sun-glass-liquid-color-flow {
     left: -8% !important;
     width: 116% !important;
-    opacity: 0.98 !important;
+    opacity: 0.92 !important;
     background-size: 180% 100% !important;
-    filter: blur(2px) saturate(1.55) brightness(1.08) !important;
     /* Transform-only, continuous drift keeps the rainbow flowing on the
-       compositor. The old steps(24) animation looked like a slow slideshow. */
+       compositor without Gaussian blur re-rasterization. */
     animation: sun-glass-rainbow-mobile-slide 7s cubic-bezier(0.42, 0.02, 0.58, 0.98) infinite alternate !important;
     animation-play-state: running !important;
     will-change: transform;
@@ -3629,8 +3626,6 @@
   .main-panel.view-chat .sun-glass-liquid-color-flow::after {
     display: block !important;
     inset: 4px 12% !important;
-    filter: blur(1.5px) !important;
-    mix-blend-mode: screen !important;
     animation: sun-glass-rainbow-shimmer 4.8s ease-in-out infinite !important;
     will-change: transform, opacity;
   }
