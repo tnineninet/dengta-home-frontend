@@ -41,14 +41,14 @@ function shortestAngleDelta(from, to) {
   return diff;
 }
 
-export async function createPetRuntime(canvas, { signal, initial, onChange, onError }) {
+export async function createPetRuntime(canvas, { signal, initial, onChange, onError, floating = false }) {
   const response = await fetch(`${import.meta.env.BASE_URL}cotton/b1857.json`, { signal });
   if (!response.ok) throw new Error('pet_asset_unavailable');
   const asset = await response.json();
   signal.throwIfAborted();
   validateAsset(asset);
 
-  let renderer, scene, pet, contactShadow, observer, motionObserver, reduced;
+  let renderer, scene, pet, contactShadow, observer, motionObserver, visibilityObserver, reduced;
   let hemiLight, dirLight, rimLight, springs, sparkles, outlineMesh, toonGradient, toonMaterials, standardMaterials, v2;
   let disposed = false;
   let raf = 0;
@@ -64,6 +64,7 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
     release(() => cancelAnimationFrame(raf));
     release(() => observer?.disconnect());
     release(() => motionObserver?.disconnect());
+    release(() => visibilityObserver?.disconnect());
     release(() => document.removeEventListener('visibilitychange', resume));
     release(() => canvas.removeEventListener('webglcontextlost', lost));
     release(() => reduced?.removeEventListener?.('change', motionChanged));
@@ -96,8 +97,10 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
   let paused = false;
   let pendingQuiet = false;
   let visible = !document.hidden;
+  let inViewport = true;
   let last = 0;
   let lastNotify = 0;
+  let lastNotifiedSig = '';
   let motionUntil = 0;
   let reducedMotion = false;
   let frozenAt = null;
@@ -190,8 +193,8 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
   }
 
   try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
-    renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 1.75));
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'default' });
+    renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, floating ? 1.25 : 1.5));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.92;
     scene = new THREE.Scene();
@@ -207,6 +210,10 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
     scene.add(rimLight);
 
     pet = new B1857Character({ asset });
+    if (pet.mesh) {
+      pet.mesh.castShadow = false;
+      pet.mesh.receiveShadow = false;
+    }
     standardMaterials = pet.materials;
     outlineMesh = createOutlineMesh(pet);
     pet.group.add(outlineMesh);
@@ -241,7 +248,15 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
     return reduced.matches || document.documentElement?.dataset?.dengtaReducedMotion === 'true';
   }
   function snapshot() { settleStatic(); return { stats: { ...behavior.stats }, action: behavior.active.id }; }
-  function notify() { onChange(snapshot()); }
+  function stateSignature() {
+    const s = behavior.stats;
+    return `${behavior.active.id}|${Math.round((s.mood || 0) * 10)}|${Math.round((s.satiety || 0) * 10)}|${Math.round((s.hydration || 0) * 10)}|${Math.round((s.energy || 0) * 10)}|${Math.round((s.affection || 0) * 10)}`;
+  }
+  function notify() {
+    const snap = snapshot();
+    lastNotifiedSig = stateSignature();
+    onChange(snap);
+  }
   function draw() { renderer.render(scene, camera); }
 
   function resize() {
@@ -341,8 +356,19 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
 
   function frame(now) {
     raf = 0;
-    if (disposed || paused || document.hidden) return;
-    const interval = quiet || reducedMotion ? 1000 / 20 : 1000 / 60;
+    if (disposed || paused || !inViewport || document.hidden) return;
+    const ballMoving = Math.hypot(props.ballPhysics.velocity.x, props.ballPhysics.velocity.z) > 0.08;
+    const activeMotion =
+      behavior.active.id !== 'idle' ||
+      pet.bodyDrag.active ||
+      pet.locomotion.speed > 0.05 ||
+      props.ballPhysics.held ||
+      ballMoving;
+    const interval = quiet || reducedMotion
+      ? 1000 / 20
+      : floating
+        ? (activeMotion ? 1000 / 40 : 1000 / 24)
+        : (activeMotion ? 1000 / 60 : 1000 / 36);
     if (now - last < interval) { schedule(); return; }
     const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
     last = now;
@@ -385,13 +411,19 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
     props.update(dt, behavior);
     if (behavior.history.length > 32) behavior.history.splice(0, behavior.history.length - 32);
     draw();
-    if (now - lastNotify > 1000) { lastNotify = now; notify(); }
+    if (now - lastNotify > 1000) {
+      const nextSig = stateSignature();
+      if (nextSig !== lastNotifiedSig || now - lastNotify > 12000) {
+        lastNotify = now;
+        notify();
+      }
+    }
     if (reducedMotion && behavior.time >= motionUntil) notify();
     schedule();
   }
 
   function schedule() {
-    if (disposed || paused || document.hidden) return;
+    if (disposed || paused || !inViewport || document.hidden) return;
     if (!reducedMotion || behavior.time < motionUntil) {
       frozenAt = null;
       raf = requestAnimationFrame(frame);
@@ -550,6 +582,16 @@ export async function createPetRuntime(canvas, { signal, initial, onChange, onEr
     if (document.documentElement && typeof MutationObserver !== 'undefined') {
       motionObserver = new MutationObserver(motionChanged);
       motionObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-dengta-reduced-motion'] });
+    }
+    if (typeof IntersectionObserver === 'function' && typeof Element !== 'undefined' && canvas instanceof Element) {
+      visibilityObserver = new IntersectionObserver((entries) => {
+        const entry = entries[entries.length - 1];
+        const nextVisible = Boolean(entry?.isIntersecting);
+        if (nextVisible === inViewport) return;
+        inViewport = nextVisible;
+        resume();
+      }, { threshold: 0.01 });
+      visibilityObserver.observe(canvas);
     }
     if (quiet) command('rest');
     pet.setInteraction({ id: behavior.active.id, age: behavior.age, envelope: behavior.envelope });

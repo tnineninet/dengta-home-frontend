@@ -7,6 +7,7 @@
   z-index: 0;
   inset: 0;
   overflow: hidden;
+  contain: strict;
   pointer-events: none;
   background: #b9d9e6;
   animation: legacy-coast-fade 520ms ease both;
@@ -115,10 +116,9 @@
   border-radius: 50%;
   opacity: var(--legacy-cloud-opacity, 0.25);
   background:
-    radial-gradient(ellipse at 26% 58%, rgb(255 252 246 / 0.92), transparent 60%),
-    radial-gradient(ellipse at 52% 38%, rgb(255 247 240 / 0.86), transparent 62%),
-    radial-gradient(ellipse at 76% 62%, rgb(255 239 230 / 0.72), transparent 62%);
-  filter: blur(15px);
+    radial-gradient(ellipse at 26% 58%, rgb(255 252 246 / 0.85), transparent 64%),
+    radial-gradient(ellipse at 52% 38%, rgb(255 247 240 / 0.78), transparent 66%),
+    radial-gradient(ellipse at 76% 62%, rgb(255 239 230 / 0.65), transparent 66%);
   transform: rotate(-5deg);
   transition: opacity 1.8s ease;
 }
@@ -128,7 +128,6 @@
   top: 15%;
   width: 52%;
   height: 10%;
-  animation: legacy-cloud-drift 34s ease-in-out infinite alternate;
 }
 
 .legacy-coast-cloud-b {
@@ -136,7 +135,6 @@
   top: 26%;
   width: 45%;
   height: 8%;
-  animation: legacy-cloud-drift 44s ease-in-out -12s infinite alternate-reverse;
 }
 
 .legacy-coast-cloud-c {
@@ -144,8 +142,6 @@
   top: 35%;
   width: 37%;
   height: 6%;
-  filter: blur(20px);
-  animation: legacy-cloud-drift 52s ease-in-out -22s infinite alternate;
 }
 
 .legacy-coast-stars {
@@ -170,9 +166,7 @@
     radial-gradient(circle at 92% 35%, rgb(255 246 231 / 0.4) 0 0.5px, transparent 1.5px);
   background-size: cover;
   background-repeat: no-repeat;
-  mix-blend-mode: screen;
   transition: opacity 1.8s ease;
-  animation: legacy-stars-breathe 7s ease-in-out infinite alternate;
 }
 
 .legacy-coast-haze {

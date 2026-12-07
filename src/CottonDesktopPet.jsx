@@ -117,7 +117,8 @@ function CottonDesktopPetInner({
   const [actionLabel, setActionLabel] = useState('博美桌宠陪伴中');
   const [style, setStyle] = useState(() => ({
     toon: savedPrefs?.toon !== false,
-    outline: savedPrefs?.outline !== false,
+    // Default outline off on compact floating overlay to cut 99,702 skinned triangles/frame over chat (toggleable in Style drawer)
+    outline: savedPrefs?.outline === true,
     night: savedPrefs?.night === true,
     softLight: savedPrefs?.softLight === true,
     cakeSeat: savedPrefs?.cakeSeat === true,
@@ -196,6 +197,7 @@ function CottonDesktopPetInner({
         return createPetRuntime(canvasRef.current, {
           signal: abort.signal,
           initial: visit,
+          floating: true,
           onChange(value) {
             if (abort.signal.aborted) return;
             visit.stats = value.stats;
@@ -311,9 +313,10 @@ function CottonDesktopPetInner({
     };
   }, [active, gyroEnabled, stageSize, applyWidgetTransform, showBubble]);
 
-  // Global silky 60fps drag + ball throw + gaze tracking
+  // Global silky 60fps drag + ball throw + zero-reflow throttled gaze tracking
   useEffect(() => {
     if (!active) return undefined;
+    let lastGazeAt = 0;
 
     function getStageNdc(clientX, clientY) {
       const rect = stageElRef.current?.getBoundingClientRect();
@@ -359,10 +362,13 @@ function CottonDesktopPetInner({
         return;
       }
 
-      if (!wrapRef.current || !runtimeRef.current) return;
-      const rect = wrapRef.current.getBoundingClientRect();
-      const cx = rect.left + rect.width * 0.5;
-      const cy = rect.top + rect.height * 0.45;
+      if (!runtimeRef.current) return;
+      const now = performance.now();
+      if (now - lastGazeAt < 33) return;
+      lastGazeAt = now;
+      // Use cached posRef + stageSize instead of getBoundingClientRect() to avoid forcing full-page layout reflow on every pointermove!
+      const cx = posRef.current.x + stageSize * 0.5;
+      const cy = posRef.current.y + stageSize * 0.45;
       const nx = Math.max(-1, Math.min(1, (event.clientX - cx) / 360));
       const ny = Math.max(-1, Math.min(1, (event.clientY - cy) / 280));
       runtimeRef.current.setGaze?.(nx, ny, true);

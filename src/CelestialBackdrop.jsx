@@ -153,11 +153,17 @@ function usePrototypeAtmosphere({ starsRef, cloudsRef, weatherRef, sky, mode, ra
     let lightningSegments = [];
     let starsRatio = 1;
     let cloudRatio = 1;
+    let starsHasPaint = false;
+    let cloudsHasPaint = false;
+    let weatherHasPaint = false;
 
     const resize = () => {
-      starsRatio = sizeCanvas(starsCanvas, compact ? 1.5 : 2);
-      cloudRatio = sizeCanvas(cloudCanvas, compact ? 1.25 : 1.5);
-      sizeCanvas(weatherCanvas, compact ? 1.25 : 1.5);
+      starsRatio = sizeCanvas(starsCanvas, compact ? 1 : 1.25);
+      cloudRatio = sizeCanvas(cloudCanvas, compact ? 1 : 1.25);
+      sizeCanvas(weatherCanvas, compact ? 1 : 1.25);
+      starsHasPaint = true;
+      cloudsHasPaint = true;
+      weatherHasPaint = true;
       starPoints = Array.from({ length: compact ? 70 : 110 }, (_, index) => ({
         x: ((index * 73) % 997) / 997,
         y: (((index * 137 + 31) % 719) / 719) * 0.82,
@@ -224,9 +230,10 @@ function usePrototypeAtmosphere({ starsRef, cloudsRef, weatherRef, sky, mode, ra
       const height = starsCanvas.height / starsRatio;
       const nightStrength = clamp(currentSky.night);
 
-      starsContext.setTransform(starsRatio, 0, 0, starsRatio, 0, 0);
-      starsContext.clearRect(0, 0, width, height);
       if (nightStrength > 0.05) {
+        starsContext.setTransform(starsRatio, 0, 0, starsRatio, 0, 0);
+        starsContext.clearRect(0, 0, width, height);
+        starsHasPaint = true;
         const starLayerAlpha = clamp((nightStrength - 0.05) * 1.45);
         // Pure gradient Milky Way band (NO software ctx.filter="blur(10px)"!)
         if (nightStrength > 0.22) {
@@ -292,14 +299,19 @@ function usePrototypeAtmosphere({ starsRef, cloudsRef, weatherRef, sky, mode, ra
           starsContext.fill();
         }
         starsContext.restore();
+      } else if (starsHasPaint) {
+        starsContext.setTransform(starsRatio, 0, 0, starsRatio, 0, 0);
+        starsContext.clearRect(0, 0, width, height);
+        starsHasPaint = false;
       }
 
       const cloudWidth = cloudCanvas.width / cloudRatio;
       const cloudHeight = cloudCanvas.height / cloudRatio;
       const cloudStrength = mode === "cloudy" || wetWeather ? 1 : 0;
-      cloudContext.setTransform(cloudRatio, 0, 0, cloudRatio, 0, 0);
-      cloudContext.clearRect(0, 0, cloudWidth, cloudHeight);
       if (cloudStrength) {
+        cloudContext.setTransform(cloudRatio, 0, 0, cloudRatio, 0, 0);
+        cloudContext.clearRect(0, 0, cloudWidth, cloudHeight);
+        cloudsHasPaint = true;
         const darkness = clamp((1 - currentSky.daylight) * 0.45 + (wetWeather ? 0.5 : 0));
         for (const cloud of cloudPoints) {
           const travel = (now * 0.0000032 * cloud.speed) % 1.4;
@@ -313,13 +325,18 @@ function usePrototypeAtmosphere({ starsRef, cloudsRef, weatherRef, sky, mode, ra
             darkness,
           );
         }
+      } else if (cloudsHasPaint) {
+        cloudContext.setTransform(cloudRatio, 0, 0, cloudRatio, 0, 0);
+        cloudContext.clearRect(0, 0, cloudWidth, cloudHeight);
+        cloudsHasPaint = false;
       }
 
       const weatherWidth = weatherCanvas.width / cloudRatio;
       const weatherHeight = weatherCanvas.height / cloudRatio;
-      weatherContext.setTransform(cloudRatio, 0, 0, cloudRatio, 0, 0);
-      weatherContext.clearRect(0, 0, weatherWidth, weatherHeight);
       if (wetWeather) {
+        weatherContext.setTransform(cloudRatio, 0, 0, cloudRatio, 0, 0);
+        weatherContext.clearRect(0, 0, weatherWidth, weatherHeight);
+        weatherHasPaint = true;
         weatherContext.lineCap = "round";
         weatherContext.strokeStyle = "rgba(230,244,255,.18)";
         for (const drop of rainDrops) {
@@ -355,6 +372,10 @@ function usePrototypeAtmosphere({ starsRef, cloudsRef, weatherRef, sky, mode, ra
           });
           nextRippleAt = now + 260 + Math.random() * 520;
         }
+      } else if (weatherHasPaint) {
+        weatherContext.setTransform(cloudRatio, 0, 0, cloudRatio, 0, 0);
+        weatherContext.clearRect(0, 0, weatherWidth, weatherHeight);
+        weatherHasPaint = false;
       }
       ripples = ripples.filter((ripple) => now - ripple.born < 1450 && wetWeather);
       for (const ripple of ripples) {
@@ -400,10 +421,13 @@ function usePrototypeAtmosphere({ starsRef, cloudsRef, weatherRef, sky, mode, ra
       reducedMotion: reduceMotion,
       interval: () => {
         if (document.documentElement.dataset.timeScrubbing === "true") return 33;
-        if (document.querySelector(".settings-sheet, .message-list.is-scrolling")) return 180;
-        if (document.querySelector('[data-chat-streaming="true"]')) return 100;
-        if (compact) return 66;
-        return 33;
+        const nightActive = clamp(skyRef.current.night) > 0.05;
+        if (!weatherMotion && !nightActive) return 1200;
+        if (document.querySelector(".settings-sheet, .message-list.is-scrolling")) return 220;
+        if (document.querySelector('[data-chat-streaming="true"]')) return 140;
+        if (wetWeather) return compact ? 66 : 42;
+        if (mode === "cloudy") return 110;
+        return 180;
       },
     });
     loopRef.current = loop;

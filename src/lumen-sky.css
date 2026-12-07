@@ -2,24 +2,23 @@
 
 .celestial-backdrop.celestial-prototype-sky {
   contain: strict;
-  will-change: background;
-  transform: translateZ(0);
-  backface-visibility: hidden;
 }
 
-.celestial-prototype-sky .celestial-stars-canvas,
-.celestial-prototype-sky .celestial-weather-clouds,
-.celestial-prototype-sky .celestial-milky-way,
-.celestial-prototype-sky .celestial-chromatic-light,
-.celestial-prototype-sky .celestial-sunset-glow,
-.celestial-prototype-sky .celestial-solar-falloff,
-.celestial-prototype-sky .celestial-aura,
-.celestial-prototype-sky .celestial-horizon-glow,
-.celestial-prototype-sky > .celestial-sun,
-.celestial-prototype-sky > .celestial-moon,
-.celestial-prototype-sky .celestial-lumen-orb,
-.celestial-prototype-sky .celestial-lumen-veil,
-.celestial-prototype-sky .celestial-lumen-bokeh {
+/* Promote sky layers to compositor only while actively scrubbing the time slider,
+   preventing 13 permanent full-viewport VRAM textures during idle browsing. */
+:root[data-time-scrubbing="true"] .celestial-prototype-sky .celestial-stars-canvas,
+:root[data-time-scrubbing="true"] .celestial-prototype-sky .celestial-weather-clouds,
+:root[data-time-scrubbing="true"] .celestial-prototype-sky .celestial-milky-way,
+:root[data-time-scrubbing="true"] .celestial-prototype-sky .celestial-chromatic-light,
+:root[data-time-scrubbing="true"] .celestial-prototype-sky .celestial-sunset-glow,
+:root[data-time-scrubbing="true"] .celestial-prototype-sky .celestial-solar-falloff,
+:root[data-time-scrubbing="true"] .celestial-prototype-sky .celestial-aura,
+:root[data-time-scrubbing="true"] .celestial-prototype-sky .celestial-horizon-glow,
+:root[data-time-scrubbing="true"] .celestial-prototype-sky > .celestial-sun,
+:root[data-time-scrubbing="true"] .celestial-prototype-sky > .celestial-moon,
+:root[data-time-scrubbing="true"] .celestial-prototype-sky .celestial-lumen-orb,
+:root[data-time-scrubbing="true"] .celestial-prototype-sky .celestial-lumen-veil,
+:root[data-time-scrubbing="true"] .celestial-prototype-sky .celestial-lumen-bokeh {
   will-change: opacity, transform;
   transform: translateZ(0);
   backface-visibility: hidden;

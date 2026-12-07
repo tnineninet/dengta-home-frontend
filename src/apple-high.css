@@ -766,12 +766,13 @@
 }
 .settings-page .settings-folder small { color: #6e6e73; font-size: 11.5px; line-height: 1.45; }
 
-/* 设置页卡片 */
+/* 设置页卡片（去除了滚动区逐卡片 backdrop-filter，保证长设置页 60fps 顺滑） */
 .settings-page .settings-card,
 .settings-sheet .settings-card {
   border: 1px solid rgb(255 255 255 / 0.6); border-radius: 16px;
-  background: rgb(255 255 255 / 0.55); backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  background: rgb(255 255 255 / 0.84);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: 0 8px 28px rgb(0 0 0 / 0.05);
 }
 .settings-page .settings-card h3 {
@@ -823,13 +824,19 @@
 :root[data-dengta-appearance="night"] .together-page .music-queue,
 :root[data-dengta-appearance="night"] .together-page .music-queue-picker,
 :root[data-dengta-appearance="night"] .together-page .music-provider-connect,
-:root[data-dengta-appearance="night"] .settings-page .settings-folder,
-:root[data-dengta-appearance="night"] .settings-page .settings-card,
-:root[data-dengta-appearance="night"] .settings-sheet .settings-card {
+:root[data-dengta-appearance="night"] .settings-page .settings-folder {
   border-color: rgb(255 255 255 / 0.14);
   background: rgb(44 44 46 / 0.55);
   backdrop-filter: blur(24px) saturate(160%);
   -webkit-backdrop-filter: blur(24px) saturate(160%);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.25);
+}
+:root[data-dengta-appearance="night"] .settings-page .settings-card,
+:root[data-dengta-appearance="night"] .settings-sheet .settings-card {
+  border-color: rgb(255 255 255 / 0.14);
+  background: rgb(44 44 46 / 0.86);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: 0 8px 28px rgb(0 0 0 / 0.25);
 }
 :root[data-dengta-appearance="night"] .together-page .together-mode-switch,

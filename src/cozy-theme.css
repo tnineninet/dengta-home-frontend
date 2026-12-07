@@ -145,7 +145,6 @@ body {
   box-shadow:
     0 12px 30px rgba(57, 34, 44, 0.2),
     inset 0 0 26px rgba(223, 129, 163, 0.05);
-  animation: status-ink-border 8s ease-in-out infinite;
 }
 
 .companion-status::before {
@@ -166,12 +165,9 @@ body {
       rgba(255, 255, 255, 0.58) 84%,
       transparent 96%
     );
-  background-size: 220% 100%;
   content: "";
-  opacity: 0.52;
+  opacity: 0.42;
   pointer-events: none;
-  mix-blend-mode: screen;
-  animation: status-edge-current 6.5s linear infinite;
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
@@ -191,8 +187,7 @@ body {
   left: 8%;
   height: 30px;
   border-radius: 50%;
-  background: rgba(170, 104, 213, 0.22);
-  filter: blur(18px);
+  background: radial-gradient(ellipse at 50% 50%, rgba(170, 104, 213, 0.22), transparent 72%);
   content: "";
   pointer-events: none;
 }

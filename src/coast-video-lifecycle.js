@@ -106,6 +106,7 @@ export function createCoastVideoLifecycle(video, {
   listen(connection, "change", synchronize);
   listen(windowObject, "pagehide", () => { pageHidden = true; synchronize(); });
   listen(windowObject, "pageshow", () => { pageHidden = false; synchronize(); });
+  listen(windowObject, "dengta:private-chat-background-change", synchronize);
 
   const observe = (target, options, callback) => {
     if (!target || typeof MutationObserverClass !== "function") return;
@@ -114,14 +115,8 @@ export function createCoastVideoLifecycle(video, {
     cleanups.push(() => observer.disconnect());
   };
   observe(documentObject?.documentElement, { attributes: true, attributeFilter: ["data-dengta-reduced-motion"] }, synchronize);
-  observe(applicationRoot, { attributes: true, childList: true, subtree: true, attributeFilter: ["class"] }, records => {
-    const relevant = records.some(record =>
-      record.target === applicationRoot ||
-      record.target?.classList?.contains("private-chat-background") ||
-      [...(record.addedNodes || []), ...(record.removedNodes || [])].some(node =>
-        node.classList?.contains("private-chat-background") || node.querySelector?.(".private-chat-background"),
-      ),
-    );
+  observe(applicationRoot, { attributes: true, attributeFilter: ["class"] }, records => {
+    const relevant = records.some(record => record.target === applicationRoot);
     if (relevant) synchronize();
   });
   if (typeof navigatorObject?.getBattery === "function") {

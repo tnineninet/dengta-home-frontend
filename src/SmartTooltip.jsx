@@ -134,8 +134,13 @@ export function SmartHoverCard({
 export function GlobalHoverTooltipLayer() {
   const [active, setActive] = useState(null);
   const [arrowEl, setArrowEl] = useState(null);
+  const activeRef = useRef(null);
   const openTimerRef = useRef(0);
   const closeTimerRef = useRef(0);
+
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
 
   const floating = useFloating({
     open: Boolean(active),
@@ -188,7 +193,7 @@ export function GlobalHoverTooltipLayer() {
     const showFor = (info, immediate = false) => {
       clearTimers();
       if (!info || (!info.title && !info.text)) {
-        setActive(null);
+        if (activeRef.current) setActive(null);
         return;
       }
       const commit = () => {
@@ -203,7 +208,7 @@ export function GlobalHoverTooltipLayer() {
       if (event.pointerType && event.pointerType !== "mouse") return;
       const info = resolveTarget(event.target);
       if (!info) return;
-      showFor(info, Boolean(active));
+      showFor(info, Boolean(activeRef.current));
     };
 
     const onPointerOut = (event) => {
@@ -212,7 +217,9 @@ export function GlobalHoverTooltipLayer() {
       const entering = resolveTarget(event.relatedTarget);
       if (entering && entering.el === leaving.el) return;
       clearTimers();
-      closeTimerRef.current = window.setTimeout(() => setActive(null), 90);
+      if (activeRef.current) {
+        closeTimerRef.current = window.setTimeout(() => setActive(null), 90);
+      }
     };
 
     const onFocusIn = (event) => {
@@ -224,7 +231,7 @@ export function GlobalHoverTooltipLayer() {
 
     const onHide = () => {
       clearTimers();
-      setActive(null);
+      if (activeRef.current) setActive(null);
     };
 
     const onKeyDown = (event) => {
@@ -237,7 +244,7 @@ export function GlobalHoverTooltipLayer() {
     document.addEventListener("focusout", onHide, true);
     document.addEventListener("pointerdown", onHide, true);
     document.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("scroll", onHide, true);
+    window.addEventListener("scroll", onHide, { capture: true, passive: true });
 
     return () => {
       clearTimers();
@@ -249,7 +256,7 @@ export function GlobalHoverTooltipLayer() {
       document.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("scroll", onHide, true);
     };
-  }, [active, setReference]);
+  }, [setReference]);
 
   if (!active) return null;
 

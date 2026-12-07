@@ -37,11 +37,13 @@ function hasVisibleAssistantContent(item) {
   );
 }
 
-export default function ChatTranscript({ messages, preferences, innerMonologues, innerMonologuePending,
-  innerMonologueErrors, onPreview, onReference, onDismissError, onOpenActivity, onOpenDbskillVideo, onRequestInnerMonologue, onCancelInnerMonologue, hideProcess = false, recentAssistantMessageId = "", ...props }) {
+const ChatTranscript = memo(function ChatTranscript({ messages, preferences, innerMonologues, innerMonologuePending,
+  innerMonologueErrors, onPreview, onReference, onDismissError, onOpenActivity, onOpenDbskillVideo, onOpenProviderSettings, onTextImpactAvatarHit, onRequestInnerMonologue, onCancelInnerMonologue, hideProcess = false, recentAssistantMessageId = "", ...props }) {
   const preview = useLatestCallback(onPreview), reference = useLatestCallback(onReference);
   const dismiss = useLatestCallback(onDismissError), activity = useLatestCallback(onOpenActivity);
   const openDbskillVideo = useLatestCallback(onOpenDbskillVideo);
+  const openProviderSettings = useLatestCallback(onOpenProviderSettings);
+  const textImpactAvatarHit = useLatestCallback(onTextImpactAvatarHit);
   const requestMonologue = useLatestCallback(onRequestInnerMonologue);
   const cancelMonologue = useLatestCallback(onCancelInnerMonologue);
   const visibleMessages = hideProcess
@@ -80,9 +82,14 @@ export default function ChatTranscript({ messages, preferences, innerMonologues,
           previousRole={visibleMessages[absoluteIndex - 1]?.role} nextRole={visibleMessages[absoluteIndex + 1]?.role} preferences={preferences}
           monologueRecord={innerMonologues?.[item.id]} innerMonologuePending={innerMonologuePending?.[item.id] === true}
           innerMonologueError={innerMonologueErrors?.[item.id] || ""} onPreview={preview} onReference={reference}
-          onDismissError={dismiss} onOpenActivity={activity} onOpenDbskillVideo={openDbskillVideo} onRequestInnerMonologue={requestMonologue}
+          onDismissError={dismiss} onOpenActivity={activity} onOpenDbskillVideo={openDbskillVideo}
+          onOpenProviderSettings={typeof onOpenProviderSettings === "function" ? openProviderSettings : undefined}
+          onTextImpactAvatarHit={typeof onTextImpactAvatarHit === "function" ? textImpactAvatarHit : undefined}
+          onRequestInnerMonologue={requestMonologue}
           onCancelInnerMonologue={typeof onCancelInnerMonologue === "function" ? cancelMonologue : undefined} />;
       })}
     </>
   );
-}
+});
+
+export default ChatTranscript;

@@ -11113,24 +11113,20 @@ body,
   border-radius: 18px;
   border-bottom-left-radius: 5px;
   color: var(--ink, #ece6e8);
-  background: rgba(24, 22, 24, .58);
+  background: rgba(24, 22, 24, .82);
   box-shadow: 0 8px 24px rgba(0, 0, 0, .14);
-  backdrop-filter: blur(14px) saturate(1.12);
-  -webkit-backdrop-filter: blur(14px) saturate(1.12);
 }
 .message-bubble--multi .chat-sentence-inner {
-  color: #fff;
-  mix-blend-mode: difference;
-}
-@supports not (mix-blend-mode: difference) {
-  .message-bubble--multi .chat-sentence-inner {
-    color: var(--ink, #ece6e8);
-  }
+  color: #f3edf0;
 }
 .app-shell[data-chat-skin="taotao-cream"] .message-bubble--multi .chat-sentence {
   border-color: rgba(126, 92, 72, .28);
-  background: rgba(255, 250, 241, .82);
+  color: #3b2d28;
+  background: rgba(255, 250, 241, .9);
   box-shadow: 0 5px 18px rgba(76, 54, 63, .07);
+}
+.app-shell[data-chat-skin="taotao-cream"] .message-bubble--multi .chat-sentence-inner {
+  color: #3b2d28;
 }
 
 .creative-provider-form .provider-section-title { display: flex; align-items: center; justify-content: space-between; gap: 14px; }

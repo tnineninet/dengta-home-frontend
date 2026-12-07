@@ -47,7 +47,6 @@
 
 .cotton-desktop-pet-widget.is-dragging .cotton-desktop-stage {
   cursor: grabbing;
-  filter: drop-shadow(0 18px 26px rgba(40, 28, 20, 0.34));
 }
 
 .cotton-desktop-stage {
@@ -57,12 +56,10 @@
   cursor: grab;
   border-radius: 50%;
   background: radial-gradient(circle at 50% 62%, rgba(72, 92, 88, 0.28) 0%, rgba(44, 58, 62, 0.1) 54%, transparent 72%);
-  filter: drop-shadow(0 8px 18px rgba(24, 18, 16, 0.26));
 }
 
 .cotton-desktop-pet-widget.is-night .cotton-desktop-stage {
   background: radial-gradient(circle at 50% 62%, rgba(168, 152, 255, 0.24) 0%, rgba(88, 76, 158, 0.08) 56%, transparent 72%);
-  filter: drop-shadow(0 10px 22px rgba(96, 84, 210, 0.32));
 }
 
 .cotton-desktop-stage canvas {
