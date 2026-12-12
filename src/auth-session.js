@@ -98,25 +98,39 @@ function storeCompanionId(storage, userId, companionId) {
   }
 }
 
+function isQuotaRestrictedError(status, messageText = "", rawCode = "") {
+  return (
+    status === 402 ||
+    /exceed_[a-z_]*quota|project is restricted|spend cap|payment required/i.test(
+      `${rawCode} ${messageText}`,
+    )
+  );
+}
+
 function authFailure(error, fallbackMessage) {
+  if (error instanceof AuthSessionError) return error;
   const rawCode = String(error?.details?.code || error?.code || "");
   const status = Number(error?.status || 0);
   const messageText = String(error?.message || "");
+  const quotaRestricted = isQuotaRestrictedError(status, messageText, rawCode);
   // 网络不可达时 Supabase SDK 往往不带业务 code，旧逻辑会退化成 auth_error，
-  // 看起来像"密码错误"。这里把网络/服务端故障和真正的凭据错误分开。
+  // 看起来像"密码错误"。这里把配额封禁、网络故障、服务端故障和真正的凭据错误分开。
   const networkCode = !rawCode || rawCode === "request_failed" || rawCode === "unexpected_failure";
-  const networkFailure = networkCode && (error?.name === "AuthRetryableFetchError" || status === 0 ||
+  const networkFailure = !quotaRestricted && networkCode && (error?.name === "AuthRetryableFetchError" || status === 0 ||
     /failed to fetch|networkerror|load failed|network request failed|fetch failed/i.test(messageText));
   const rateLimited = status === 429 || rawCode === "over_request_rate_limit" || rawCode === "over_email_send_rate_limit";
-  const code = networkFailure ? "auth_network_unavailable"
-    : status >= 500 ? "auth_service_unavailable"
-      : rawCode === "over_email_send_rate_limit" ? "over_email_send_rate_limit"
-        : rateLimited ? "auth_rate_limited"
-          : rawCode || "auth_error";
+  const code = quotaRestricted ? "auth_service_quota_exceeded"
+    : networkFailure ? "auth_network_unavailable"
+      : status >= 500 ? "auth_service_unavailable"
+        : rawCode === "over_email_send_rate_limit" ? "over_email_send_rate_limit"
+          : rateLimited ? "auth_rate_limited"
+            : rawCode || "auth_error";
   const messages = {
     invalid_credentials: "邮箱或密码不正确。",
+    auth_service_quota_exceeded: "登录服务当前因云端流量/配额受限暂停（不是你的密码错误，也不是网络问题），请联系站点管理员恢复配额后再试。",
     auth_network_unavailable: "暂时连不上登录服务（不是密码错误）。请先切换 Wi-Fi/移动网络再试；在中国大陆网络下登录服务常被阻断，需要开启网络加速。",
     auth_service_unavailable: "登录服务暂时不可用（不是密码错误），请稍后再试。",
+    auth_timeout: "登录服务响应超时（不是密码错误），请检查网络后重试。",
     auth_rate_limited: "尝试太频繁（不是密码错误），请等几分钟再试。",
     over_email_send_rate_limit: "验证邮件发送太频繁（服务商每小时限制少量邮件）。请不要再连续点重发，等一段时间后再试；也可以先用已收到的旧邮件完成验证。",
     email_not_confirmed: "邮箱尚未验证。请打开最新的验证邮件；链接失效时可在这里重新发送，不需要重新注册。",
@@ -125,6 +139,9 @@ function authFailure(error, fallbackMessage) {
     access_denied: "邮箱验证未完成，请重新发送验证邮件并打开最新链接。",
     user_already_exists: "这个邮箱已经注册，请直接登录。",
     user_already_registered: "这个邮箱已经注册，请直接登录。",
+    user_banned: "该账号已被限制登录，请联系管理员。",
+    email_address_invalid: "邮箱地址格式无效，请检查是否拼写有误或包含空格。",
+    same_password: "新密码不能与当前密码相同，请换一个新密码。",
     weak_password: "密码强度不足，请换一个更长、更难猜的密码。",
     validation_failed: "邮箱或密码格式不正确。",
     signup_disabled: "登录服务当前关闭了自助注册，请稍后再试或联系管理员。",
@@ -252,34 +269,20 @@ export function createAuthSessionManager({
       const authClient = await ensureClient();
       publish({ status: AUTH_STATUS.loading, error: null });
 
-      async function runWithTransientRetry(task) {
-        try {
-          return await task();
-        } catch (firstError) {
-          if (firstError?.code !== "auth_timeout") throw firstError;
-          await new Promise((resolve) => globalThis.setTimeout(resolve, 600));
-          return task();
-        }
-      }
-
       // getSession() awaits SDK initialization but does not return its callback error.
       // Consume that result once so a failed email link cannot block password login.
       if (!callbackInitializationChecked && authClient.auth.initialize) {
         callbackInitializationChecked = true;
-        const { error } = await runWithTransientRetry(() =>
-          withAuthTimeout(
-            authClient.auth.initialize(),
-            20_000,
-            "登录服务响应超时，请检查网络后重试。",
-          ),
+        const { error } = await withAuthTimeout(
+          authClient.auth.initialize(),
+          20_000,
+          "登录服务响应超时，请检查网络后重试。",
         );
         if (error) {
-          const restored = await runWithTransientRetry(() =>
-            withAuthTimeout(
-              authClient.auth.getSession(),
-              20_000,
-              "登录服务响应超时，请检查网络后重试。",
-            ),
+          const restored = await withAuthTimeout(
+            authClient.auth.getSession(),
+            20_000,
+            "登录服务响应超时，请检查网络后重试。",
           );
           if (!restored.data?.session?.user?.id) {
             throw authFailure(error, "邮箱链接验证失败，请重新发送验证邮件，或使用已验证的邮箱和密码登录。");
@@ -304,12 +307,10 @@ export function createAuthSessionManager({
         authSubscription = result?.data?.subscription || null;
       }
 
-      const { data, error } = await runWithTransientRetry(() =>
-        withAuthTimeout(
-          authClient.auth.getSession(),
-          20_000,
-          "登录服务响应超时，请检查网络后重试。",
-        ),
+      const { data, error } = await withAuthTimeout(
+        authClient.auth.getSession(),
+        20_000,
+        "登录服务响应超时，请检查网络后重试。",
       );
       if (error) {
         throw authFailure(error, "无法恢复登录状态，请重新登录。");
@@ -339,6 +340,14 @@ export function createAuthSessionManager({
     emailRedirectTo,
   } = {}) {
     requireConfiguration();
+    const normalizedEmail = cleanEmail(email);
+    const rawPassword = String(password || "");
+    if (!normalizedEmail || !rawPassword.trim()) {
+      throw authFailure(
+        { code: "validation_failed", status: 400 },
+        "请填写有效的邮箱和密码。",
+      );
+    }
     await initialize();
     publish({ status: AUTH_STATUS.authenticating, error: null });
     const options = {};
@@ -349,11 +358,25 @@ export function createAuthSessionManager({
     if (emailRedirectTo) {
       options.emailRedirectTo = String(emailRedirectTo);
     }
-    const { data, error } = await (await ensureClient()).auth.signUp({
-      email: cleanEmail(email),
-      password: String(password || ""),
-      ...(Object.keys(options).length ? { options } : {}),
-    });
+    let data;
+    let error;
+    try {
+      const response = await withAuthTimeout(
+        (await ensureClient()).auth.signUp({
+          email: normalizedEmail,
+          password: rawPassword,
+          ...(Object.keys(options).length ? { options } : {}),
+        }),
+        20_000,
+        "注册请求超时，请检查网络后重试。",
+      );
+      data = response?.data;
+      error = response?.error;
+    } catch (caught) {
+      const failure = authFailure(caught, "注册失败，请稍后再试。");
+      publish({ status: AUTH_STATUS.anonymous, error: failure });
+      throw failure;
+    }
     if (error) {
       const failure = authFailure(error, "注册失败，请稍后再试。");
       publish({ status: AUTH_STATUS.anonymous, error: failure });
@@ -394,16 +417,34 @@ export function createAuthSessionManager({
 
   async function signIn({ email, password } = {}) {
     requireConfiguration();
+    const normalizedEmail = cleanEmail(email);
+    const rawPassword = String(password || "");
+    if (!normalizedEmail || !rawPassword) {
+      throw authFailure(
+        { code: "validation_failed", status: 400 },
+        "请填写邮箱和密码。",
+      );
+    }
     await initialize();
     publish({ status: AUTH_STATUS.authenticating, error: null });
-    const { data, error } = await withAuthTimeout(
-      (await ensureClient()).auth.signInWithPassword({
-        email: cleanEmail(email),
-        password: String(password || ""),
-      }),
-      20_000,
-      "登录请求超时，请检查网络后重试。",
-    );
+    let data;
+    let error;
+    try {
+      const response = await withAuthTimeout(
+        (await ensureClient()).auth.signInWithPassword({
+          email: normalizedEmail,
+          password: rawPassword,
+        }),
+        20_000,
+        "登录请求超时，请检查网络后重试。",
+      );
+      data = response?.data;
+      error = response?.error;
+    } catch (caught) {
+      const failure = authFailure(caught, "登录失败，请检查网络后重试。");
+      publish({ status: AUTH_STATUS.anonymous, error: failure });
+      throw failure;
+    }
     if (error || !data?.session) {
       const failure = authFailure(
         error || { code: "invalid_session" },
@@ -422,11 +463,15 @@ export function createAuthSessionManager({
     const options = emailRedirectTo
       ? { emailRedirectTo: String(emailRedirectTo) }
       : undefined;
-    const { error } = await (await ensureClient()).auth.resend({
-      type: "signup",
-      email: cleanEmail(email),
-      ...(options ? { options } : {}),
-    });
+    const { error } = await withAuthTimeout(
+      (await ensureClient()).auth.resend({
+        type: "signup",
+        email: cleanEmail(email),
+        ...(options ? { options } : {}),
+      }),
+      20_000,
+      "重发验证邮件超时，请检查网络后重试。",
+    );
     if (error) {
       throw authFailure(error, "验证邮件发送失败，请稍后再试。");
     }
@@ -438,9 +483,13 @@ export function createAuthSessionManager({
     const options = redirectTo
       ? { redirectTo: String(redirectTo) }
       : undefined;
-    const { error } = await (await ensureClient()).auth.resetPasswordForEmail(
-      cleanEmail(email),
-      options,
+    const { error } = await withAuthTimeout(
+      (await ensureClient()).auth.resetPasswordForEmail(
+        cleanEmail(email),
+        options,
+      ),
+      20_000,
+      "密码重置请求超时，请检查网络后重试。",
     );
     if (error) {
       throw authFailure(error, "密码重置邮件发送失败，请稍后再试。");
@@ -463,7 +512,11 @@ export function createAuthSessionManager({
       throw new AuthSessionError("请粘贴本次灯塔注册邮件中“Confirm email address”按钮的原始链接；不要粘贴网页地址、其他网站或重置密码链接。", { code: "invalid_registration_link" });
     }
     await initialize();
-    const { data, error } = await (await ensureClient()).auth.verifyOtp({ token_hash: tokenHash, type });
+    const { data, error } = await withAuthTimeout(
+      (await ensureClient()).auth.verifyOtp({ token_hash: tokenHash, type }),
+      20_000,
+      "验证链接响应超时，请检查网络后重试。",
+    );
     if (error || !data?.session?.user?.id) {
       throw authFailure(error || { code: "invalid_session" }, "邮箱验证未完成，请重新发送验证邮件并复制最新链接。");
     }
@@ -480,9 +533,13 @@ export function createAuthSessionManager({
         status: 401,
       });
     }
-    const { data, error } = await (await ensureClient()).auth.updateUser({
-      password: String(password || ""),
-    });
+    const { data, error } = await withAuthTimeout(
+      (await ensureClient()).auth.updateUser({
+        password: String(password || ""),
+      }),
+      20_000,
+      "保存新密码超时，请检查网络后重试。",
+    );
     if (error) {
       throw authFailure(error, "新密码保存失败，请重新申请重置邮件。");
     }
@@ -684,11 +741,28 @@ export function createAuthSessionManager({
         cache: "no-store",
         signal: controller.signal,
       });
+      let reason = "";
+      if (!response.ok) {
+        let detail = "";
+        try {
+          const text = await response.text();
+          detail = text.slice(0, 300);
+        } catch {
+          detail = "";
+        }
+        if (isQuotaRestrictedError(response.status, detail)) {
+          reason = "quota_exceeded";
+        } else if (response.status >= 500) {
+          reason = "service_unavailable";
+        } else {
+          reason = `http_${response.status}`;
+        }
+      }
       return {
         ok: response.ok,
         status: response.status,
         ms: Date.now() - started,
-        reason: response.ok ? "" : `http_${response.status}`,
+        reason,
       };
     } catch (error) {
       return {

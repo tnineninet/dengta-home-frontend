@@ -60,8 +60,6 @@ export function resolveEmailRedirectUrl({
   if (nativePlatform) return DEEP_LINK_SCHEME;
 
   const official = cleanHttpUrl(officialUrl);
-  if (nativePlatform) return official;
-
   const origin = cleanHttpUrl(location?.origin);
   if (!origin) return official;
   const current = new URL(origin);

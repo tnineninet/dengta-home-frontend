@@ -93,6 +93,7 @@ function LoadingScreen({ timedOut = false, onRetry }) {
 export function AuthScreen({
   sessionManager,
   initialMessage = "",
+  initialErrorCode = "",
   initialMode = "login",
 }) {
   const [mode, setMode] = useState(initialMode);
@@ -101,25 +102,45 @@ export function AuthScreen({
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [busy, setBusy] = useState("");
-  const [feedback, setFeedback] = useState(initialMessage);
+  const [feedback, setFeedback] = useState("");
+  const [dismissedInitialMessage, setDismissedInitialMessage] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [verificationEmail, setVerificationEmail] = useState("");
   const [verificationLink, setVerificationLink] = useState("");
   const [resendCooldown, setResendCooldown] = useState(0);
   const [lastErrorCode, setLastErrorCode] = useState("");
   const [existingAccount, setExistingAccount] = useState(false);
-  const [authCheck, setAuthCheck] = useState({ status: "idle", message: "" });
+  const [authCheck, setAuthCheck] = useState({ status: "idle", reason: "", message: "" });
   const [receiptCopyMessage, setReceiptCopyMessage] = useState("");
   const submittingRef = useRef(false);
   const emailInputRef = useRef(null);
   const passwordInputRef = useRef(null);
   const coolingDown = resendCooldown > 0;
+  const activeInitialMessage =
+    initialMessage && initialMessage !== dismissedInitialMessage ? initialMessage : "";
+  const visibleFeedback = feedback || activeInitialMessage;
+  const effectiveErrorCode =
+    lastErrorCode || (activeInitialMessage ? initialErrorCode : "");
   const authHint = classifyAuthFailureHint({
-    errorCode: lastErrorCode,
+    errorCode: effectiveErrorCode,
     email,
     authCheck,
     isOnline: !deviceHasNoNetwork(),
   });
+  const passwordNeedsConfirm = ["register", "reset"].includes(mode);
+  const passwordTooShort =
+    passwordNeedsConfirm && password.length > 0 && password.length < 8;
+  const passwordWhitespaceOnly =
+    passwordNeedsConfirm && password.length >= 8 && !password.trim();
+  const passwordMismatch =
+    passwordNeedsConfirm &&
+    passwordConfirmation.length > 0 &&
+    password !== passwordConfirmation;
+  const passwordMatched =
+    passwordNeedsConfirm &&
+    password.length >= 8 &&
+    Boolean(password.trim()) &&
+    password === passwordConfirmation;
 
   useEffect(() => {
     if (!coolingDown) return undefined;
@@ -134,11 +155,12 @@ export function AuthScreen({
     setPassword("");
     setPasswordConfirmation("");
     setFeedback("");
+    setDismissedInitialMessage(initialMessage);
     setLastErrorCode("");
     setExistingAccount(false);
     setVerificationEmail("");
     setVerificationLink("");
-    if (preserveEmail) setEmail(preserveEmail);
+    if (preserveEmail !== undefined) setEmail(preserveEmail);
   }
 
   function openVerificationPanel(nextEmail = email, message = "") {
@@ -148,6 +170,7 @@ export function AuthScreen({
       return;
     }
     setVerificationEmail(normalized);
+    setDismissedInitialMessage(initialMessage);
     setLastErrorCode("");
     setFeedback(
       message ||
@@ -158,12 +181,17 @@ export function AuthScreen({
   async function submit(event) {
     event.preventDefault();
     if (submittingRef.current) return;
+    setDismissedInitialMessage(initialMessage);
     if (deviceHasNoNetwork()) {
       setFeedback("当前设备没有网络连接（不是密码错误）。请先连接 Wi-Fi 或移动网络，再登录或注册。");
       return;
     }
     if (mode === "register" && password.length < 8) {
       setFeedback("密码至少需要 8 个字符。");
+      return;
+    }
+    if (["register", "reset"].includes(mode) && !password.trim()) {
+      setFeedback("密码不能全是空格，请包含字母、数字或符号。");
       return;
     }
     if (mode !== "forgot" && mode !== "reset" && !String(email).trim()) {
@@ -256,31 +284,46 @@ export function AuthScreen({
 
   async function checkAuthService() {
     if (authCheck.status === "checking") return;
-    setAuthCheck({ status: "checking", message: "正在检测登录服务…" });
+    setAuthCheck({ status: "checking", reason: "", message: "正在检测登录服务…" });
     try {
       const result = await sessionManager.checkConnectivity?.();
       if (!result) {
-        setAuthCheck({ status: "error", message: "当前版本没有提供登录服务自检，请更新 App 后再试。" });
+        setAuthCheck({ status: "error", reason: "unsupported", message: "当前版本没有提供登录服务自检，请更新 App 后再试。" });
         return;
       }
       if (result.ok) {
         setAuthCheck({
           status: "ok",
+          reason: "",
           message: `登录服务可访问（${result.ms} ms）。如果仍登录失败，通常是邮箱/密码不匹配或邮箱尚未验证。`,
+        });
+      } else if (result.reason === "quota_exceeded" || result.status === 402) {
+        setAuthCheck({
+          status: "quota",
+          reason: "quota_exceeded",
+          message: "云端认证服务配额受限（HTTP 402，非网络或密码问题）。站点管理员需在 Supabase 后台恢复流量配额或升级套餐后才能注册与登录。",
+        });
+      } else if (result.reason === "service_unavailable" || result.status >= 500) {
+        setAuthCheck({
+          status: "error",
+          reason: "service_unavailable",
+          message: `登录服务暂时不可用（HTTP ${result.status || 503}，非密码错误），请稍后再试。`,
         });
       } else if (result.reason === "timeout") {
         setAuthCheck({
           status: "error",
+          reason: "timeout",
           message: "检测超时：登录服务在当前网络下无法访问。请开启网络加速或更换网络后重试。",
         });
       } else {
         setAuthCheck({
           status: "error",
+          reason: result.reason || "network",
           message: `登录服务不可访问（${result.reason || "network"}）。中国大陆网络下通常需要开启网络加速。`,
         });
       }
     } catch {
-      setAuthCheck({ status: "error", message: "检测失败，请稍后重试。" });
+      setAuthCheck({ status: "error", reason: "unknown", message: "检测失败，请稍后重试。" });
     }
   }
 
@@ -288,8 +331,8 @@ export function AuthScreen({
     const receipt = buildSanitizedAuthReceipt({
       mode,
       email,
-      errorCode: lastErrorCode,
-      feedback,
+      errorCode: effectiveErrorCode,
+      feedback: visibleFeedback,
       authCheck,
       isOnline: !deviceHasNoNetwork(),
       origin: globalThis.location?.origin || "",
@@ -433,7 +476,7 @@ export function AuthScreen({
               role="tab"
               aria-selected={mode === "register"}
               className={mode === "register" ? "active" : ""}
-              onClick={() => changeMode("register")}
+              onClick={() => changeMode("register", email)}
             >
               注册
             </button>
@@ -450,7 +493,7 @@ export function AuthScreen({
               验证邮箱：<strong>{verificationEmail}</strong>。
               打开最新的验证邮件；验证完成后可用注册时的密码登录。
             </p>
-            {feedback && <p className="auth-feedback">{feedback}</p>}
+            {visibleFeedback && <p className="auth-feedback">{visibleFeedback}</p>}
             <button
               type="button"
               className="auth-primary-button"
@@ -523,6 +566,7 @@ export function AuthScreen({
                   spellCheck={false}
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
+                  onBlur={() => setEmail((current) => current.trim())}
                   onKeyDown={(event) => {
                     if (event.key !== "Enter" || event.nativeEvent?.isComposing || mode === "forgot" || !passwordInputRef.current) return;
                     event.preventDefault();
@@ -573,7 +617,7 @@ export function AuthScreen({
                 <span>{mode === "reset" ? "再次输入新密码" : "再次输入密码"}</span>
                 <input
                   required
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   name="password_confirmation"
                   minLength="8"
                   autoComplete="new-password"
@@ -583,12 +627,21 @@ export function AuthScreen({
                   }
                   placeholder={mode === "reset" ? "再输入一次新密码" : "再输入一次密码，避免手误"}
                 />
+                {passwordTooShort ? (
+                  <small className="auth-inline-hint is-warn">还差 {8 - password.length} 个字符（密码至少 8 位）</small>
+                ) : passwordWhitespaceOnly ? (
+                  <small className="auth-inline-hint is-warn">密码不能全是空格</small>
+                ) : passwordMismatch ? (
+                  <small className="auth-inline-hint is-warn">两次输入的密码还不一致，可点上方「显示」核对</small>
+                ) : passwordMatched ? (
+                  <small className="auth-inline-hint is-ok">✓ 密码长度与一致性已通过</small>
+                ) : null}
               </label>
             )}
 
-            {feedback && (
+            {visibleFeedback && (
               <p className="auth-feedback" role="alert">
-                {feedback}
+                {visibleFeedback}
               </p>
             )}
 
@@ -600,7 +653,7 @@ export function AuthScreen({
             )}
 
             {mode === "login" &&
-              (existingAccount || EMAIL_VERIFICATION_CODES.has(lastErrorCode)) && (
+              (existingAccount || EMAIL_VERIFICATION_CODES.has(effectiveErrorCode)) && (
                 <button
                   type="button"
                   className="auth-inline-action"
@@ -865,6 +918,11 @@ export default function AuthGate({
         initialMessage={
           [AUTH_STATUS.expired, AUTH_STATUS.error].includes(snapshot.status)
             ? snapshot.error?.message || "登录状态已失效，请重新登录。"
+            : ""
+        }
+        initialErrorCode={
+          [AUTH_STATUS.expired, AUTH_STATUS.error].includes(snapshot.status)
+            ? String(snapshot.error?.code || "")
             : ""
         }
       />

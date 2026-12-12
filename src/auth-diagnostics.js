@@ -42,6 +42,26 @@ export function classifyAuthFailureHint({
     };
   }
 
+  if (
+    code === "auth_service_quota_exceeded" ||
+    authCheck?.reason === "quota_exceeded" ||
+    authCheck?.status === "quota"
+  ) {
+    return {
+      tone: "quota",
+      title: "云端认证服务配额受限（HTTP 402，非账号或网络问题）",
+      detail: "当前站点所连接的云端认证与数据库流量配额已满（exceed_egress_quota），暂时无法完成注册或登录。无需修改密码或切换代理，请通知站点管理员在 Supabase 后台恢复配额/升级套餐后重试。",
+    };
+  }
+
+  if (code === "auth_service_unavailable" || authCheck?.reason === "service_unavailable") {
+    return {
+      tone: "warn",
+      title: "认证服务暂时不可用（非密码错误）",
+      detail: "云端登录服务当前响应异常或正在维护，请等待 1–3 分钟后再试，无需重复重置密码。",
+    };
+  }
+
   if (isOnline === false || code === "auth_network_unavailable" || code === "auth_timeout" || authCheck?.status === "error") {
     return {
       tone: "network",
