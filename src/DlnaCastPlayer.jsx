@@ -701,7 +701,20 @@ export default function DlnaCastPlayer({ info, userName = "你", aiName = "伴�
       // the progressive (video+audio) stream through the backend instead.
       const bvid = String(url).match(/\b(BV[0-9A-Za-z]{10})\b/i)?.[1];
       if (bvid) {
-        const streamUri = `${API_BASE_URL}/api/v2/co-watch/bilibili-stream?bvid=${encodeURIComponent(bvid)}`;
+        let streamUri = `${API_BASE_URL}/api/v2/co-watch/bilibili-stream?bvid=${encodeURIComponent(bvid)}`;
+        try {
+          const tokenResp = await apiFetch(`/api/v2/co-watch/bilibili-stream-token?bvid=${encodeURIComponent(bvid)}`, {
+            cache: "no-store",
+          });
+          if (tokenResp?.ok) {
+            const signed = await tokenResp.json().catch(() => null);
+            if (typeof signed?.stream_url === "string" && signed.stream_url.startsWith("/")) {
+              streamUri = `${API_BASE_URL}${signed.stream_url}`;
+            }
+          }
+        } catch {
+          // Fall back to direct URL if token route is unavailable on older backend builds.
+        }
         const probe = await fetch(streamUri, {
           headers: { Range: "bytes=0-0" },
           cache: "no-store",

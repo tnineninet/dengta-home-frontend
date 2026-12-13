@@ -268,7 +268,10 @@ export default function Together({
     pendingWatchLinkRef.current = null;
   }, []);
   const webVideoUrl = webPage?.provider === "bilibili" && webPage.bvid
-    ? `${API_BASE_URL}/api/v2/co-watch/bilibili-stream?bvid=${encodeURIComponent(webPage.bvid)}` : "";
+    ? (typeof webPage.stream_url === "string" && webPage.stream_url.startsWith("/")
+        ? `${API_BASE_URL}${webPage.stream_url}`
+        : `${API_BASE_URL}/api/v2/co-watch/bilibili-stream?bvid=${encodeURIComponent(webPage.bvid)}`)
+    : "";
   const attachDirectVideo = useCallback((node) => {
     const previous = videoRef.current;
     videoRef.current = node;
