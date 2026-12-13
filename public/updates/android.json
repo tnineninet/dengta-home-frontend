@@ -3,16 +3,16 @@
   "package_id": "home.dengta.app",
   "channel": "stable",
   "latest": {
-    "version_code": 331,
-    "version": "2.13.73",
-    "apk_url": "https://www.dengtahome.com/downloads/DengTa-2.13.73.apk",
-    "sha256": "684efca8ab421f5179f17f5111d99c4035a30423fc505318d1dbbd342ecc690f",
-    "size_bytes": 43629786,
-    "published_at": "2026-12-13T10:00:00.000Z",
+    "version_code": 332,
+    "version": "2.13.74",
+    "apk_url": "https://www.dengtahome.com/downloads/DengTa-2.13.74.apk",
+    "sha256": "bf6df3c8d27a665d72747e2ea4b89ab9b1de1a2c5a33003e97a6ff18efa29e70",
+    "size_bytes": 43643972,
+    "published_at": "2026-12-13T14:52:00.000Z",
     "notes": [
-      "性能与流畅度全面升级：消除全屏天空模糊与打字重渲染卡顿，恢复经典 DengTa Home 外观并保持丝滑输入体验",
-      "登录注册与网络稳定性加固：修复 402 配额锁提示、20 秒超时防转圈、密码显示同步与实时校验提示，全面优化前后端后台轮询以大幅降低流量消耗",
-      "全栈安全与稳定性加固：新增 B 站一起看/放映厅短期签名流令牌、小棉花 v2.0 3D 升级与 Agent 治理确认条，防 SSRF 与跨租户视频隔离"
+      "新增 Live 实时语音通话模式：支持边生成边逐句发声、随时打断（Barge-in）、免手连续对话，以及停顿容忍与柔和语速调节（默认 0.95x）",
+      "内置免费微软神经语音（免配置 API Key 开箱可用），提供 9 款自然中文音色并按角色自动匹配，大幅提升语音陪伴体验",
+      "语音识别全链路降延迟与稳定性升级：16kHz 单声道低码率采集、实时电平表与静音拦截、Whisper 幻觉清洗、HerVoice 自动保活、内置语音 MCP 教程及桌面/移动端布局修复"
     ]
   }
 }
