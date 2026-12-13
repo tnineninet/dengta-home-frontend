@@ -593,6 +593,24 @@ export default function McpDeviceCenter() {
       )}
 
       <details className="mcp-tutorial">
+        <summary>语音接入 MCP 教程 &amp; 自证检查清单（怎么连 / 怎么喊 / 怎么证明真执行了）</summary>
+        <div>
+          <h4>3 步接通「张嘴说话 → 执行 MCP → 语音回执」</h4>
+          <ol>
+            <li><strong>准备公网 HTTPS MCP 端点</strong>：如果你已有远程 HTTPS MCP 地址（如 <code>https://域名/mcp</code>）可直接填；如果是电脑本地的 <code>stdio</code> MCP（例如 <code>MiniMax-AI/MiniMax-MCP</code>、<code>jwulff/whisper-mcp</code>、B 站/剪映/文件工具），先用 <code>npx -y supergateway --stdio &quot;你的MCP命令&quot; --port 8765 --outputTransport streamableHttp --streamableHttpPath /mcp</code> 包装成 HTTP，再用 <code>cloudflared tunnel --url http://127.0.0.1:8765</code> 映射为公网 <code>https://.../mcp</code>（正式使用建议加 Bearer 鉴权）。</li>
+            <li><strong>测试保存并开启自动授权</strong>：在上方填入名称、公网 HTTPS 地址和令牌，点「测试并读取工具」看到工具列表后点击「安全保存连接」；展开已保存卡片，把允许语音触发的工具切换为 <strong>「允许 AI 自动执行」</strong> 并勾选「启用此连接」后保存权限。</li>
+            <li><strong>开口语音触发</strong>：回到聊天页按住或轻点麦克风直接说话（如“帮我搜一下……/把台灯调到 35% 暖光”）。后端已将你授权的 MCP 工具置顶注入，不会因中转站工具数量限制被截断；若需要 AI 朗读回复，请在「设置 → 发声接口」配置并试听一次声音。</li>
+          </ol>
+          <h4>如何证明语音真的调用了 MCP（3 重铁证，拒绝 AI 嘴炮）</h4>
+          <ol>
+            <li><strong>界面回执卡片</strong>：AI 语音回复气泡正下方出现 <code>设备操作回执</code>（显示 <code>已执行 · 设备名 · 工具名</code>）；若只有文字说“已帮你调好”但无回执卡，说明没有真正调用。</li>
+            <li><strong>接口回执实锤</strong>：打开浏览器 F12 → Network 查看 <code>POST /voice/turn</code> 返回 JSON，应能看到非空 <code>mcp_actions</code> 数组以及 <code>voice_metrics.stt_ms</code> 识别耗时。</li>
+            <li><strong>外部真实变化</strong>：你的 MCP 服务端控制台打印出 <code>tools/call</code> 请求日志与入参，且 AI 回复里准确念出了服务端返回的实时数值或状态码。</li>
+          </ol>
+        </div>
+      </details>
+
+      <details className="mcp-tutorial">
         <summary>填写教程：空调、Home Assistant 和其他 MCP</summary>
         <div>
           <h4>最省事的空调接法：Home Assistant</h4>

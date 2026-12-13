@@ -4,6 +4,8 @@ import { authSession as defaultAuthSession } from "./auth-session.js";
 export const VOICE_MAX_DURATION_MS = 60_000;
 export const VOICE_MIN_DURATION_MS = 650;
 export const VOICE_TURN_TIMEOUT_MS = 180_000;
+export const VOICE_AUDIO_BITRATE_BPS = 32_000;
+export const VOICE_SILENCE_RMS_THRESHOLD = 0.004;
 
 export const VOICE_STATES = Object.freeze({
   idle: "idle",
@@ -111,6 +113,131 @@ export function selectRecorderMimeType(MediaRecorderImpl = globalThis.MediaRecor
       MediaRecorderImpl.isTypeSupported(mimeType),
     ) || ""
   );
+}
+
+export function buildVoiceCaptureConstraints() {
+  return {
+    audio: {
+      channelCount: { ideal: 1 },
+      sampleRate: { ideal: 16_000 },
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+    video: false,
+  };
+}
+
+export function buildVoiceRecorderOptions(
+  MediaRecorderImpl = globalThis.MediaRecorder,
+) {
+  const mimeType = selectRecorderMimeType(MediaRecorderImpl);
+  const options = { audioBitsPerSecond: VOICE_AUDIO_BITRATE_BPS };
+  if (mimeType) options.mimeType = mimeType;
+  return options;
+}
+
+export function formatVoiceLevelMeter(level) {
+  const normalized = Math.min(1, Math.max(0, Number(level) || 0));
+  const bars = ["▁", "▂", "▃", "▅", "▇"];
+  const activeCount = Math.min(
+    bars.length,
+    Math.max(1, Math.ceil(normalized * bars.length)),
+  );
+  return bars
+    .map((bar, index) => (index < activeCount ? bar : "·"))
+    .join("");
+}
+
+export function createVoiceLevelMonitor(
+  stream,
+  {
+    onLevel,
+    AudioContextImpl = globalThis.AudioContext || globalThis.webkitAudioContext,
+    silenceThreshold = VOICE_SILENCE_RMS_THRESHOLD,
+    intervalMs = 120,
+  } = {},
+) {
+  let stopped = false;
+  let peakRms = 0;
+  let sampleCount = 0;
+  let timer = null;
+  let audioContext = null;
+  let sourceNode = null;
+  let analyser = null;
+
+  if (stream && typeof AudioContextImpl === "function") {
+    try {
+      audioContext = new AudioContextImpl();
+      sourceNode = audioContext.createMediaStreamSource(stream);
+      analyser = audioContext.createAnalyser();
+      analyser.fftSize = 512;
+      sourceNode.connect(analyser);
+      const buffer = new Uint8Array(analyser.fftSize);
+      const sample = () => {
+        if (stopped || !analyser) return;
+        analyser.getByteTimeDomainData(buffer);
+        let sumSquares = 0;
+        for (let i = 0; i < buffer.length; i += 1) {
+          const centered = (buffer[i] - 128) / 128;
+          sumSquares += centered * centered;
+        }
+        const rms = Math.sqrt(sumSquares / buffer.length);
+        sampleCount += 1;
+        if (rms > peakRms) peakRms = rms;
+        const normalized = Math.min(1, rms * 8);
+        onLevel?.(normalized, rms);
+      };
+      sample();
+      timer = globalThis.setInterval(sample, Math.max(60, Number(intervalMs) || 120));
+    } catch {
+      // Locked autoplay or restricted WebView: skip silence check cleanly.
+      audioContext = null;
+      sourceNode = null;
+      analyser = null;
+    }
+  }
+
+  return {
+    stop() {
+      if (stopped) {
+        return {
+          peakRms,
+          sampleCount,
+          isSilent: sampleCount >= 3 && peakRms < silenceThreshold,
+        };
+      }
+      stopped = true;
+      if (timer !== null) {
+        globalThis.clearInterval(timer);
+        timer = null;
+      }
+      try {
+        sourceNode?.disconnect?.();
+      } catch {
+        // Ignore disconnect errors.
+      }
+      try {
+        void audioContext?.close?.();
+      } catch {
+        // Ignore close errors.
+      }
+      sourceNode = null;
+      analyser = null;
+      audioContext = null;
+      return {
+        peakRms,
+        sampleCount,
+        isSilent: sampleCount >= 3 && peakRms < silenceThreshold,
+      };
+    },
+  };
+}
+
+export function cleanDictatedText(value) {
+  return cleanDisplayText(value, 12_000)
+    .replace(/(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/gu, "")
+    .replace(/\s+([，。！？；：、])/gu, "$1");
 }
 
 export function validateVoiceDuration(durationMs) {
@@ -238,6 +365,7 @@ export function buildVoiceTurnFormData({
   companionStatus = {},
   environmentContext = {},
   turnContext = "",
+  clientTranscript = "",
   timestamp = Date.now(),
   FormDataImpl = globalThis.FormData,
 }) {
@@ -276,6 +404,10 @@ export function buildVoiceTurnFormData({
     ),
   );
   formData.append("turn_context", String(turnContext || ""));
+  const cleanedClientTranscript = cleanDictatedText(clientTranscript);
+  if (cleanedClientTranscript) {
+    formData.append("client_transcript", cleanedClientTranscript);
+  }
   return formData;
 }
 

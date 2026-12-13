@@ -391,10 +391,15 @@ import {
   VOICE_STATES,
   VOICE_STATE_LABELS,
   voiceBlocksComposer,
+  buildVoiceCaptureConstraints,
+  buildVoiceRecorderOptions,
   buildVoiceTurnFormData,
+  cleanDictatedText,
   createVoiceClientMessageId,
+  createVoiceLevelMonitor,
   createVoiceTurnRequest,
   formatVoiceConfidence,
+  formatVoiceLevelMeter,
   normalizeVoiceAnalysis,
   normalizeVoicePlaybackMode,
   selectRecorderMimeType,
@@ -2182,6 +2187,8 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   const voiceCaptureRunRef = useRef(0);
   const voicePermissionReadyRef = useRef(false);
   const voiceStreamRef = useRef(null);
+  const voiceLevelMonitorRef = useRef(null);
+  const voiceLevelRef = useRef(0);
   const voiceRecorderRef = useRef(null);
   const voiceChunksRef = useRef([]);
   const voiceStartedAtRef = useRef(0);
@@ -4448,6 +4455,9 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   }
 
   function releaseVoiceStream(stream = voiceStreamRef.current) {
+    voiceLevelMonitorRef.current?.stop?.();
+    voiceLevelMonitorRef.current = null;
+    voiceLevelRef.current = 0;
     stream?.getTracks?.().forEach((track) => track.stop());
     if (voiceStreamRef.current === stream) {
       voiceStreamRef.current = null;
@@ -4730,10 +4740,15 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       setVoiceRetryWaitSeconds(0);
       setVoiceRetryInFlight(false);
       setLastVoiceAnalysis(voiceAnalysis);
+      const mcpExecutedCount = Array.isArray(data.mcp_actions)
+        ? data.mcp_actions.filter((action) => action?.ok !== false).length
+        : 0;
       setNotice(
-        voiceAnalysis
-          ? `语音已转写。声音情绪线索：${voiceAnalysis.emotion}，${formatVoiceConfidence(voiceAnalysis.confidence)}。这不是心理诊断。`
-          : "语音已转写。",
+        mcpExecutedCount > 0
+          ? `语音已转写并执行 ${mcpExecutedCount} 项 MCP 工具${voiceAnalysis ? `（情绪线索：${voiceAnalysis.emotion}）` : ""}。`
+          : voiceAnalysis
+            ? `语音已转写。声音情绪线索：${voiceAnalysis.emotion}，${formatVoiceConfidence(voiceAnalysis.confidence)}。这不是心理诊断。`
+            : "语音已转写。",
       );
       try {
         await refreshSessions(responseSessionId);
@@ -4820,6 +4835,9 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       return;
     }
 
+    const levelSummary = voiceLevelMonitorRef.current?.stop?.() || null;
+    voiceLevelMonitorRef.current = null;
+    voiceLevelRef.current = 0;
     releaseVoiceStream();
     setVoiceElapsedMs(durationMs);
     if (!send) {
@@ -4832,6 +4850,14 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     if (!durationCheck.ok) {
       voiceChunksRef.current = [];
       setVoiceFailure(durationCheck.message);
+      return;
+    }
+
+    if (levelSummary?.isSilent) {
+      voiceChunksRef.current = [];
+      setVoiceFailure(
+        "没有录到有效人声（可能麦克风静音、未选对设备或距离太远），请检查麦克风后重试。",
+      );
       return;
     }
 
@@ -4910,23 +4936,29 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     try {
       const rec = new SpeechRec();
       rec.lang = "zh-CN";
-      rec.continuous = false;
+      rec.continuous = true;
       rec.interimResults = true;
+      rec.maxAlternatives = 1;
       let latestTranscript = "";
       rec.onresult = (resEvent) => {
         let finalChunk = "";
         let interimChunk = "";
         for (let i = resEvent.resultIndex; i < resEvent.results.length; i += 1) {
           const item = resEvent.results[i];
-          const text = String(item?.[0]?.transcript || "").trim();
+          const text = cleanDictatedText(item?.[0]?.transcript || "");
           if (!text) continue;
           if (item.isFinal) finalChunk += text;
           else interimChunk += text;
         }
-        latestTranscript = (finalChunk || interimChunk).trim();
+        latestTranscript = (finalChunk || interimChunk || latestTranscript).trim();
         if (finalChunk) {
-          setMessage((prev) => (prev ? `${prev.trimEnd()} ${finalChunk}` : finalChunk));
-          setNotice("语音已转成文字，点发送即可。");
+          setMessage((prev) => {
+            const base = String(prev || "").trimEnd();
+            if (!base) return finalChunk;
+            const needsSpace = /[A-Za-z0-9]$/.test(base) && /^[A-Za-z0-9]/.test(finalChunk);
+            return `${base}${needsSpace ? " " : ""}${finalChunk}`;
+          });
+          setNotice("🎙 已实时转写进输入框，说完再点一次麦克风结束并发送。");
         } else if (interimChunk) {
           setNotice(`🎙 正在听写：${interimChunk}`);
         }
@@ -5037,14 +5069,20 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
           throw new Error("麦克风权限未允许，请在手机系统设置中为灯塔开启麦克风权限。");
         }
       }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video: false,
-      });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(
+          buildVoiceCaptureConstraints(),
+        );
+      } catch (constraintError) {
+        if (constraintError?.name !== "OverconstrainedError") {
+          throw constraintError;
+        }
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: false,
+        });
+      }
       if (voiceCaptureRunRef.current !== captureRun) {
         releaseVoiceStream(stream);
         return;
@@ -5052,12 +5090,24 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       voicePermissionReadyRef.current = true;
       voiceStreamRef.current = stream;
       voiceChunksRef.current = [];
-      const mimeType = selectRecorderMimeType(MediaRecorder);
-      const recorder = new MediaRecorder(
-        stream,
-        mimeType ? { mimeType } : undefined,
-      );
+      const recorderOptions = buildVoiceRecorderOptions(MediaRecorder);
+      let recorder;
+      try {
+        recorder = new MediaRecorder(stream, recorderOptions);
+      } catch {
+        const mimeType = selectRecorderMimeType(MediaRecorder);
+        recorder = new MediaRecorder(
+          stream,
+          mimeType ? { mimeType } : undefined,
+        );
+      }
       voiceRecorderRef.current = recorder;
+      voiceLevelRef.current = 0;
+      voiceLevelMonitorRef.current = createVoiceLevelMonitor(stream, {
+        onLevel(level) {
+          voiceLevelRef.current = level;
+        },
+      });
       recorder.addEventListener("dataavailable", (chunkEvent) => {
         if (chunkEvent.data?.size > 0) {
           voiceChunksRef.current.push(chunkEvent.data);
@@ -5079,7 +5129,15 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
           : "🎙 正在听你说话… 松手发送，或轻点后说完再点发送",
       );
       voiceElapsedTimerRef.current = window.setInterval(() => {
-        setVoiceElapsedMs(Date.now() - voiceStartedAtRef.current);
+        const elapsed = Date.now() - voiceStartedAtRef.current;
+        setVoiceElapsedMs(elapsed);
+        const seconds = (elapsed / 1000).toFixed(1);
+        const meter = formatVoiceLevelMeter(voiceLevelRef.current);
+        setNotice(
+          voiceTapToSendRef.current
+            ? `🎙 正在录音 ${seconds}s ${meter} · 说完再点一次麦克风发送`
+            : `🎙 正在听你说话 ${seconds}s ${meter} · 松手发送`,
+        );
       }, 200);
       voiceMaxTimerRef.current = window.setTimeout(() => {
         voicePointerHeldRef.current = false;
