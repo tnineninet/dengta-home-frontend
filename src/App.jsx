@@ -388,6 +388,8 @@ import {
 import {
   VOICE_MAX_DURATION_MS,
   VOICE_PLAYBACK_MODES,
+  VOICE_RECOGNITION_MODES,
+  VOICE_RECORDER_TIMESLICE_MS,
   VOICE_STATES,
   VOICE_STATE_LABELS,
   voiceBlocksComposer,
@@ -402,6 +404,7 @@ import {
   formatVoiceLevelMeter,
   normalizeVoiceAnalysis,
   normalizeVoicePlaybackMode,
+  normalizeVoiceRecognitionMode,
   selectRecorderMimeType,
   speakVoiceText,
   stopVoiceSpeech,
@@ -499,6 +502,7 @@ const FUN_LABS_ACTIVE_POLL_INTERVAL_MS = 3 * 60 * 1000;
 const FUN_LABS_IDLE_POLL_INTERVAL_MS = 10 * 60 * 1000;
 const EMOTION_UNDERSTANDING_KEY = "dengta_emotion_understanding_enabled";
 const VOICE_ANALYSIS_RETENTION_KEY = "dengta_voice_analysis_retention_enabled";
+const VOICE_RECOGNITION_MODE_KEY = "dengta_voice_recognition_mode";
 const COMPANION_INTERACTION_DEBOUNCE_MS = 220;
 const COMPANION_INTERACTION_RATE_LIMIT = 6;
 const COMPANION_INTERACTION_RATE_WINDOW_MS = 60 * 1000;
@@ -1010,6 +1014,20 @@ function readEmotionUnderstandingSetting(accountScope = "") {
     return stored === null ? true : stored === "true";
   } catch {
     return true;
+  }
+}
+
+function readVoiceRecognitionModeSetting(accountScope = "") {
+  try {
+    const stored = readAccountStorage(
+      localStorage,
+      VOICE_RECOGNITION_MODE_KEY,
+      accountScope,
+      { migrateLegacy: true },
+    );
+    return normalizeVoiceRecognitionMode(stored);
+  } catch {
+    return VOICE_RECOGNITION_MODES.cloud;
   }
 }
 
@@ -1816,6 +1834,9 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     useState(() => readEmotionUnderstandingSetting(accountStorageScope));
   const [voiceAnalysisRetentionEnabled, setVoiceAnalysisRetentionEnabled] =
     useState(() => readVoiceAnalysisRetentionSetting(accountStorageScope));
+  const [voiceRecognitionMode, setVoiceRecognitionMode] = useState(() =>
+    readVoiceRecognitionModeSetting(accountStorageScope),
+  );
   const [voiceState, setVoiceState] = useState(VOICE_STATES.idle);
   const [voiceElapsedMs, setVoiceElapsedMs] = useState(0);
   const [voiceError, setVoiceError] = useState("");
@@ -4504,6 +4525,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     }
 
     voiceChunksRef.current = [];
+    stopLocalSpeechFallback({ submitIfPending: false });
     releaseVoiceStream();
     if (updateState) {
       setVoiceElapsedMs(0);
@@ -4589,18 +4611,23 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       "";
 
     try {
-      if (!(await flushLatestSettingsDraft())) {
+      // 并行执行上传前检查，并对活动感知刷新施加 250ms 软上限，避免拖慢语音上传起跑时间。
+      const [settingsFlushed] = await Promise.all([
+        flushLatestSettingsDraft(),
+        Promise.race([
+          refreshDeviceActivityContext({ silent: true }).catch(() => null),
+          new Promise((resolve) => window.setTimeout(resolve, 250)),
+        ]),
+        activeSessionIdRef.current
+          ? sessionModelSaveQueueRef.current
+          : Promise.resolve(),
+      ]);
+      if (!settingsFlushed) {
         throw new Error(
           "最新角色设置还没有保存成功，语音没有发送。请恢复网络后再试一次。",
         );
       }
       if (cancelled()) return;
-      await refreshDeviceActivityContext({ silent: true });
-      if (cancelled()) return;
-      if (activeSessionIdRef.current) {
-        await sessionModelSaveQueueRef.current;
-        if (cancelled()) return;
-      }
 
       if (!sessionId) {
         const created = await apiRequest("/api/v2/sessions", {
@@ -4743,18 +4770,22 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       const mcpExecutedCount = Array.isArray(data.mcp_actions)
         ? data.mcp_actions.filter((action) => action?.ok !== false).length
         : 0;
+      const sttSecondsText =
+        Number.isFinite(Number(data.voice_metrics?.stt_ms)) &&
+        Number(data.voice_metrics.stt_ms) > 0
+          ? `（识别 ${(Number(data.voice_metrics.stt_ms) / 1000).toFixed(1)}s）`
+          : "";
       setNotice(
         mcpExecutedCount > 0
-          ? `语音已转写并执行 ${mcpExecutedCount} 项 MCP 工具${voiceAnalysis ? `（情绪线索：${voiceAnalysis.emotion}）` : ""}。`
+          ? `语音已转写${sttSecondsText}并执行 ${mcpExecutedCount} 项 MCP 工具${voiceAnalysis ? `（情绪线索：${voiceAnalysis.emotion}）` : ""}。`
           : voiceAnalysis
-            ? `语音已转写。声音情绪线索：${voiceAnalysis.emotion}，${formatVoiceConfidence(voiceAnalysis.confidence)}。这不是心理诊断。`
-            : "语音已转写。",
+            ? `语音已转写${sttSecondsText}。声音情绪线索：${voiceAnalysis.emotion}，${formatVoiceConfidence(voiceAnalysis.confidence)}。这不是心理诊断。`
+            : `语音已转写${sttSecondsText}。`,
       );
-      try {
-        await refreshSessions(responseSessionId);
-      } catch (error) {
+      // 刷新会话列表改为后台异步执行，不再阻塞 AI 语音回复播放起跑时间。
+      void refreshSessions(responseSessionId).catch((error) => {
         console.warn("语音回复已保存，但刷新会话列表失败：", error.message);
-      }
+      });
       if (cancelled()) return;
 
       if (voiceAutoSpeakEnabled) {
@@ -4896,7 +4927,16 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     });
   }
 
-  function stopLocalSpeechFallback() {
+  const localSpeechSilenceTimerRef = useRef(null);
+  const localSpeechSubmitRef = useRef(null);
+
+  function stopLocalSpeechFallback({ submitIfPending = false } = {}) {
+    if (localSpeechSilenceTimerRef.current) {
+      window.clearTimeout(localSpeechSilenceTimerRef.current);
+      localSpeechSilenceTimerRef.current = null;
+    }
+    const pendingSubmit = localSpeechSubmitRef.current;
+    localSpeechSubmitRef.current = null;
     const rec = localSpeechRecRef.current;
     localSpeechRecRef.current = null;
     if (rec) {
@@ -4910,12 +4950,15 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       }
     }
     setLocalSpeechListening(false);
+    if (submitIfPending && typeof pendingSubmit === "function") {
+      pendingSubmit();
+    }
   }
 
-  async function toggleLocalSpeechFallback() {
+  async function toggleLocalSpeechFallback({ autoSend = false } = {}) {
     if (localSpeechRecRef.current) {
-      stopLocalSpeechFallback();
-      setNotice("已结束语音听写。");
+      stopLocalSpeechFallback({ submitIfPending: autoSend });
+      if (!autoSend) setNotice("已结束语音听写。");
       return;
     }
     const SpeechRec = getSpeechRecognitionCtor();
@@ -4939,7 +4982,37 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       rec.continuous = true;
       rec.interimResults = true;
       rec.maxAlternatives = 1;
-      let latestTranscript = "";
+      let accumulatedFinal = "";
+      let latestInterim = "";
+      let sent = false;
+
+      const flushFastTranscript = () => {
+        if (sent) return;
+        const fullText = cleanDictatedText(
+          `${accumulatedFinal}${accumulatedFinal && latestInterim ? "" : ""}${latestInterim}`,
+        );
+        if (!fullText) {
+          setNotice("未检测到有效语音内容，请再试一次。");
+          return;
+        }
+        sent = true;
+        setNotice(`⚡ 极速识别完成，正在流式发送：${fullText.slice(0, 36)}`);
+        void sendMessage({ text: fullText });
+      };
+      if (autoSend) {
+        localSpeechSubmitRef.current = flushFastTranscript;
+      }
+
+      const armSilenceAutoSend = () => {
+        if (!autoSend) return;
+        if (localSpeechSilenceTimerRef.current) {
+          window.clearTimeout(localSpeechSilenceTimerRef.current);
+        }
+        localSpeechSilenceTimerRef.current = window.setTimeout(() => {
+          stopLocalSpeechFallback({ submitIfPending: true });
+        }, 1_100);
+      };
+
       rec.onresult = (resEvent) => {
         let finalChunk = "";
         let interimChunk = "";
@@ -4950,7 +5023,22 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
           if (item.isFinal) finalChunk += text;
           else interimChunk += text;
         }
-        latestTranscript = (finalChunk || interimChunk || latestTranscript).trim();
+        if (finalChunk) {
+          const needsSpace =
+            /[A-Za-z0-9]$/.test(accumulatedFinal) && /^[A-Za-z0-9]/.test(finalChunk);
+          accumulatedFinal = `${accumulatedFinal}${needsSpace ? " " : ""}${finalChunk}`;
+          latestInterim = "";
+        } else {
+          latestInterim = interimChunk;
+        }
+        const livePreview = cleanDictatedText(`${accumulatedFinal}${latestInterim}`);
+        if (autoSend) {
+          if (livePreview) {
+            setNotice(`⚡ 极速识别：${livePreview}（停顿 1.1 秒或再点麦克风秒发）`);
+            armSilenceAutoSend();
+          }
+          return;
+        }
         if (finalChunk) {
           setMessage((prev) => {
             const base = String(prev || "").trimEnd();
@@ -4964,26 +5052,34 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         }
       };
       rec.onerror = (errEvent) => {
-        stopLocalSpeechFallback();
+        stopLocalSpeechFallback({ submitIfPending: false });
         if (errEvent?.error === "not-allowed" || errEvent?.error === "service-not-allowed") {
           setVoiceFailure("麦克风权限被拒绝，请在系统设置中允许灯塔使用麦克风。");
+        } else if (autoSend && errEvent?.error === "network" && voiceServiceAvailable) {
+          updateVoiceRecognitionMode(VOICE_RECOGNITION_MODES.cloud);
+          setNotice("浏览器实时听写网络受限，已自动切回云端稳定语音模式，请再点一次说话。");
         } else if (errEvent?.error !== "no-speech" && errEvent?.error !== "aborted") {
           setNotice("语音听写暂不可用，请重试或直接打字。");
         }
       };
       rec.onend = () => {
         if (localSpeechRecRef.current === rec) {
-          localSpeechRecRef.current = null;
-          setLocalSpeechListening(false);
-          if (!latestTranscript) setNotice("未检测到语音内容，请再试一次。");
+          stopLocalSpeechFallback({ submitIfPending: autoSend });
+          if (!autoSend && !accumulatedFinal && !latestInterim) {
+            setNotice("未检测到语音内容，请再试一次。");
+          }
         }
       };
       localSpeechRecRef.current = rec;
       setLocalSpeechListening(true);
-      setNotice("🎙 正在语音听写… 说完自动填入输入框（再点一次结束）");
+      setNotice(
+        autoSend
+          ? "⚡ 极速实时识别已开启… 请直接说话（停顿 1.1 秒自动流式秒发）"
+          : "🎙 正在语音听写… 说完自动填入输入框（再点一次结束）",
+      );
       rec.start();
     } catch {
-      stopLocalSpeechFallback();
+      stopLocalSpeechFallback({ submitIfPending: false });
       setVoiceFailure("无法启动麦克风语音听写，请检查系统麦克风权限。");
     }
   }
@@ -4994,6 +5090,14 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     setVoiceRetryWaitSeconds(0);
     if (event.pointerType === "mouse" && event.button !== 0) return;
     event.preventDefault();
+
+    // 若正在进行极速实时语音听写，再次点击立即提交发送。
+    if (localSpeechRecRef.current) {
+      stopLocalSpeechFallback({
+        submitIfPending: voiceRecognitionMode === VOICE_RECOGNITION_MODES.fast,
+      });
+      return;
+    }
 
     // 若已在 Tap-to-Talk 录音中，再次点击即刻结束并发送语音！
     if (voiceStateRef.current === VOICE_STATES.recording) {
@@ -5006,6 +5110,18 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     }
 
     if (voiceStateRef.current === VOICE_STATES.requesting) {
+      return;
+    }
+
+    // 极速实时识别模式：浏览器支持 SpeechRecognition 时走 0.3s 边说边出字 + 自动流式秒发。
+    if (
+      voiceRecognitionMode === VOICE_RECOGNITION_MODES.fast &&
+      Boolean(getSpeechRecognitionCtor())
+    ) {
+      if (voiceStateRef.current === VOICE_STATES.speaking) {
+        await stopVoicePlayback();
+      }
+      void toggleLocalSpeechFallback({ autoSend: true });
       return;
     }
 
@@ -5117,7 +5233,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         cancelVoiceCapture({ updateState: false });
         setVoiceFailure(recorderEvent.error || recorderEvent);
       });
-      recorder.start(250);
+      recorder.start(VOICE_RECORDER_TIMESLICE_MS);
 
       voiceStartedAtRef.current = Date.now();
       const alreadyReleased = voiceShouldAbortAfterPermission(voicePointerHeldRef.current);
@@ -8548,6 +8664,26 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     );
   }
 
+  function updateVoiceRecognitionMode(value) {
+    const normalized = normalizeVoiceRecognitionMode(value);
+    setVoiceRecognitionMode(normalized);
+    try {
+      writeAccountStorage(
+        localStorage,
+        VOICE_RECOGNITION_MODE_KEY,
+        accountStorageScope,
+        normalized,
+      );
+    } catch {
+      // Ignore storage failures in restricted WebViews.
+    }
+    setNotice(
+      normalized === VOICE_RECOGNITION_MODES.fast
+        ? "已切换为⚡极速实时语音识别：边说边出字，停顿 1.1 秒自动流式秒发（支持 MCP 工具）。"
+        : "已切换为云端稳定情绪语音（已开启并发预取与自动保活提速）。",
+    );
+  }
+
   async function postMoment(event) {
     event.preventDefault();
     const content = momentDraft.trim();
@@ -11143,6 +11279,20 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
               结果不是心理诊断；如果理解不对，请直接告诉 AI，以你的自述为准。开关只保存在当前设备。
             </p>
             <div className="settings-grid">
+              <label>
+                语音识别响应模式
+                <select
+                  value={voiceRecognitionMode}
+                  onChange={(event) => updateVoiceRecognitionMode(event.target.value)}
+                >
+                  <option value={VOICE_RECOGNITION_MODES.cloud}>
+                    云端稳定模式（默认 · 带情绪分析 + 并发预取提速）
+                  </option>
+                  <option value={VOICE_RECOGNITION_MODES.fast}>
+                    极速实时识别（0.3秒出字 · 停顿自动流式秒发）
+                  </option>
+                </select>
+              </label>
               <label>
                 情绪理解
                 <select

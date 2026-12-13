@@ -3,12 +3,16 @@ import fs from "node:fs";
 import test from "node:test";
 import {
   VOICE_AUDIO_BITRATE_BPS,
+  VOICE_MIN_DURATION_MS,
+  VOICE_RECOGNITION_MODES,
+  VOICE_RECORDER_TIMESLICE_MS,
   buildVoiceCaptureConstraints,
   buildVoiceRecorderOptions,
   buildVoiceTurnFormData,
   cleanDictatedText,
   createVoiceLevelMonitor,
   formatVoiceLevelMeter,
+  normalizeVoiceRecognitionMode,
 } from "../src/voice.js";
 
 test("voice capture uses mono 16kHz ideal constraints and 32kbps opus bitrate", () => {
@@ -114,4 +118,26 @@ test("McpDeviceCenter includes the in-app Voice-MCP tutorial and 3-layer proof c
   assert.match(source, /设备操作回执/);
   assert.match(source, /mcp_actions/);
   assert.match(source, /voice_metrics\.stt_ms/);
+});
+
+test("low-latency voice constants, mode normalization, and App.jsx parallel pre-upload / non-blocking session refresh hold", () => {
+  assert.ok(VOICE_MIN_DURATION_MS <= 450, "Short voice commands like '开灯' should not be rejected");
+  assert.ok(VOICE_RECORDER_TIMESLICE_MS <= 100, "MediaRecorder should flush chunks rapidly");
+  assert.equal(normalizeVoiceRecognitionMode("fast"), VOICE_RECOGNITION_MODES.fast);
+  assert.equal(normalizeVoiceRecognitionMode("cloud"), VOICE_RECOGNITION_MODES.cloud);
+  assert.equal(normalizeVoiceRecognitionMode("invalid"), VOICE_RECOGNITION_MODES.cloud);
+
+  const appSource = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
+  assert.match(
+    appSource,
+    /const \[settingsFlushed\] = await Promise\.all\(\[\s*flushLatestSettingsDraft\(\),\s*Promise\.race\(\[\s*refreshDeviceActivityContext/,
+    "Pre-upload voice checks must run in parallel with a soft timeout cap"
+  );
+  assert.match(
+    appSource,
+    /void refreshSessions\(responseSessionId\)\.catch/,
+    "Session list refresh must not block TTS voice reply playback"
+  );
+  assert.match(appSource, /语音识别响应模式/);
+  assert.match(appSource, /极速实时识别/);
 });

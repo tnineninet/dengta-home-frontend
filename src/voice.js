@@ -2,10 +2,21 @@ import { API_BASE_URL } from "./api.js";
 import { authSession as defaultAuthSession } from "./auth-session.js";
 
 export const VOICE_MAX_DURATION_MS = 60_000;
-export const VOICE_MIN_DURATION_MS = 650;
+export const VOICE_MIN_DURATION_MS = 400;
 export const VOICE_TURN_TIMEOUT_MS = 180_000;
 export const VOICE_AUDIO_BITRATE_BPS = 32_000;
 export const VOICE_SILENCE_RMS_THRESHOLD = 0.004;
+export const VOICE_RECORDER_TIMESLICE_MS = 100;
+export const VOICE_RECOGNITION_MODES = Object.freeze({
+  cloud: "cloud",
+  fast: "fast",
+});
+
+export function normalizeVoiceRecognitionMode(value) {
+  return value === VOICE_RECOGNITION_MODES.fast
+    ? VOICE_RECOGNITION_MODES.fast
+    : VOICE_RECOGNITION_MODES.cloud;
+}
 
 export const VOICE_STATES = Object.freeze({
   idle: "idle",
