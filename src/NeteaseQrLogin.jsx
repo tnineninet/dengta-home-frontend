@@ -363,9 +363,11 @@ export default function NeteaseQrLogin({
         if (activeKeyRef.current === key) void pollOnce({ key, manual: false });
       }, 4000);
     };
-    document.addEventListener("visibilitychange", onForegroundResume);
-    window.addEventListener("pageshow", onForegroundResume);
-    window.addEventListener("focus", onForegroundResume);
+    const doc = typeof document !== "undefined" ? document : null;
+    const win = typeof window !== "undefined" ? window : null;
+    doc?.addEventListener?.("visibilitychange", onForegroundResume);
+    win?.addEventListener?.("pageshow", onForegroundResume);
+    win?.addEventListener?.("focus", onForegroundResume);
     let capHandle = null;
     if (Capacitor?.isNativePlatform?.()) {
       Promise.resolve(
@@ -377,9 +379,9 @@ export default function NeteaseQrLogin({
         .catch(() => {});
     }
     return () => {
-      document.removeEventListener("visibilitychange", onForegroundResume);
-      window.removeEventListener("pageshow", onForegroundResume);
-      window.removeEventListener("focus", onForegroundResume);
+      doc?.removeEventListener?.("visibilitychange", onForegroundResume);
+      win?.removeEventListener?.("pageshow", onForegroundResume);
+      win?.removeEventListener?.("focus", onForegroundResume);
       capHandle?.remove?.();
     };
   }, [applyConfirmedConnection, pollOnce]);

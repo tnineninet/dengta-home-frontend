@@ -43,8 +43,8 @@ const BACKGROUND_QUICK_OPTIONS = [
 const RULER_TICK_COUNT = 49;
 const RULER_TICKS = Array.from({ length: RULER_TICK_COUNT }, (_, index) => index);
 
-// Locked 60fps cadence (16ms) for zero-jank smooth sky scrubbing
-const SCRUB_COMMIT_INTERVAL_MS = 16;
+// Coalesce sky scrubbing commits (~12fps / 84ms) so dragging never re-renders the entire chat shell 60 times/s.
+const SCRUB_COMMIT_INTERVAL_MS = 84;
 
 function formatMinute(value) {
   const minute = Math.max(0, Math.min(1439, Math.round(Number(value) || 0)));
