@@ -12860,6 +12860,66 @@ html[data-dengta-scrolling="1"] *::after {
 .composer .composer-voice-button:disabled {
   opacity: 0.45;
 }
+.composer .composer-row2-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+.composer .composer-row2-pills .composer-reply-options-button {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.composer .composer-live-voice-button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgb(var(--theme-accent-rgb, 169 104 84) / 0.34);
+  border-radius: 999px;
+  background: rgb(var(--theme-accent-rgb, 169 104 84) / 0.14);
+  color: rgb(var(--theme-accent-rgb, 169 104 84));
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.composer .composer-live-voice-button.is-active {
+  background: rgb(var(--theme-accent-rgb, 169 104 84));
+  color: #fff;
+}
+.composer .composer-live-voice-button:disabled {
+  opacity: 0.45;
+}
+@media (max-width: 700px) {
+  .composer .composer-row2-pills {
+    width: auto;
+    flex: 0 0 auto;
+    gap: 4px;
+  }
+  .composer .composer-row2-pills .composer-reply-options-button {
+    flex: 0 0 auto;
+  }
+  .composer .composer-live-voice-button {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    border-radius: 999px;
+    border-color: rgba(244, 166, 142, 0.48);
+    background: rgba(244, 166, 142, 0.22);
+    color: #ffd6c8;
+  }
+  .composer .composer-live-voice-button span {
+    display: none;
+  }
+}
 
 
 /* Coarse-pointer touch targets: keep every real control at least 44px.

@@ -43,6 +43,7 @@ import {
   Eye,
   FileDown,
   Mic2,
+  PhoneCall,
   MonitorSmartphone,
   Music,
   Palette,
@@ -483,6 +484,7 @@ const MedicalAiStudio = lazy(() => import("./MedicalAiStudio.jsx"));
 const CreatorWorldStudio = lazy(() => import("./CreatorWorldStudio.jsx"));
 const LocalAgentStudio = lazy(() => import("./LocalAgentStudio.jsx"));
 const TakeoutWorkspace = lazy(() => import("./TakeoutWorkspace.jsx"));
+const LiveVoiceOverlay = lazy(() => import("./LiveVoiceOverlay.jsx"));
 
 function DeferredFeature({ label }) {
   return (
@@ -1837,6 +1839,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   const [voiceRecognitionMode, setVoiceRecognitionMode] = useState(() =>
     readVoiceRecognitionModeSetting(accountStorageScope),
   );
+  const [isLiveVoiceOpen, setIsLiveVoiceOpen] = useState(false);
   const [voiceState, setVoiceState] = useState(VOICE_STATES.idle);
   const [voiceElapsedMs, setVoiceElapsedMs] = useState(0);
   const [voiceError, setVoiceError] = useState("");
@@ -4788,7 +4791,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       });
       if (cancelled()) return;
 
-      if (voiceAutoSpeakEnabled) {
+      if (voiceAutoSpeakEnabled && !options.suppressAutoSpeak) {
         await playAssistantReply(
           serverAssistantMessage.content,
           serverAssistantMessage.id,
@@ -4797,6 +4800,13 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         );
       } else {
         setVoiceMode(VOICE_STATES.idle);
+      }
+      if (options.returnResult) {
+        return {
+          transcript,
+          reply: serverAssistantMessage.content,
+          mcp_actions: Array.isArray(data.mcp_actions) ? data.mcp_actions : [],
+        };
       }
     } catch (error) {
       if (cancelled()) return;
@@ -6513,6 +6523,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         ? "ephemeral"
         : "persistent";
     const isGovernanceContinuation = options?.governanceContinuation === true;
+    const liveHooks = options?.liveStreamHooks || null;
     if (
       (!text && attachmentsToSend.length === 0) ||
       isSendingRef.current ||
@@ -7073,6 +7084,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
             // couple of seconds. Flush the very first token immediately for
             // 0ms visual TTFT, then coalesce rapid chunks to one paint frame.
             pendingStreamText += event.content;
+            liveHooks?.onTextDelta?.(event.content);
             if (Number.isInteger(event.bubble_index)) {
               const index = Math.max(0, event.bubble_index);
               if (!pendingStreamBubbles) pendingStreamBubbles = new Map();
@@ -7111,6 +7123,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
               );
             }
             streamFailed = true;
+            liveHooks?.onError?.(eventErrorMessage);
             setMessages((current) =>
               current.map((item) =>
                 item.id === localAssistantId
@@ -7157,6 +7170,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
           if (event.type === "done") {
             if (event.ok === false || streamFailed) {
               streamFailed = true;
+              liveHooks?.onError?.("本轮流式回复未完成，请点击声波球重试。");
               return;
             }
             pendingChatClientMessageRef.current = clearChatClientMessage(
@@ -7200,8 +7214,10 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
             if (event.companion_status_updated !== true) {
               void refreshCompanionStatusAfterReply(sessionId);
             }
+            liveHooks?.onDone?.(event.assistant_message);
             if (
               voiceAutoSpeakEnabled &&
+              !liveHooks?.suppressPostReplyTts &&
               event.assistant_message?.content
             ) {
               void playAssistantReply(
@@ -9423,20 +9439,36 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
                 >
                   <Mic2 size={18} aria-hidden="true" />
                 </button>
-                <button
-                  className="composer-reply-options-button"
-                  type="button"
-                  aria-label="让 TA 帮你想更多回复"
-                  title="让 TA 帮你想更多回复"
-                  disabled={isSending || isCompanionResponding || isVoiceInputBusy || !activeSessionId}
-                  onClick={() => {
-                    setIsComposerMenuOpen(false);
-                    void openReplyOptions({ fresh: true });
-                  }}
-                >
-                  <Sparkles size={13} aria-hidden="true" />
-                  <span>更多回复</span>
-                </button>
+                <span className="composer-row2-pills">
+                  <button
+                    className={`composer-live-voice-button${isLiveVoiceOpen ? " is-active" : ""}`}
+                    type="button"
+                    aria-label="开启 Live 实时语音对话"
+                    title="Live 语音通话：边说边识别、边生成边逐句开口回答、支持随时打断"
+                    disabled={isCompanionResponding}
+                    onClick={() => {
+                      setIsComposerMenuOpen(false);
+                      setIsLiveVoiceOpen(true);
+                    }}
+                  >
+                    <PhoneCall size={14} aria-hidden="true" />
+                    <span>Live 通话</span>
+                  </button>
+                  <button
+                    className="composer-reply-options-button"
+                    type="button"
+                    aria-label="让 TA 帮你想更多回复"
+                    title="让 TA 帮你想更多回复"
+                    disabled={isSending || isCompanionResponding || isVoiceInputBusy || !activeSessionId}
+                    onClick={() => {
+                      setIsComposerMenuOpen(false);
+                      void openReplyOptions({ fresh: true });
+                    }}
+                  >
+                    <Sparkles size={13} aria-hidden="true" />
+                    <span>更多回复</span>
+                  </button>
+                </span>
               </span>
               <button
                 className="send-button"
@@ -13045,6 +13077,38 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       {imageViewer && (
         <ImageViewer image={imageViewer} scopeKey={privateMediaScope}
           onClose={() => setImageViewer(null)} />
+      )}
+
+      {isLiveVoiceOpen && (
+        <Suspense fallback={null}>
+          <LiveVoiceOverlay
+            open={isLiveVoiceOpen}
+            aiName={effectiveAiName}
+            visualPreview={visualPreview}
+            onClose={() => setIsLiveVoiceOpen(false)}
+            onAbortGeneration={() => {
+              abortChatRequest(chatRequestRef, "user_stop");
+              cancelVoiceCapture({ updateState: true });
+            }}
+            onSendLiveTurn={async (spokenText, hooks) => {
+              await sendMessage({
+                text: spokenText,
+                preserveComposer: true,
+                skipLiveVisuals: true,
+                liveStreamHooks: {
+                  ...hooks,
+                  suppressPostReplyTts: true,
+                },
+              });
+            }}
+            onSendCloudAudioTurn={async (blob, durationMs) => {
+              return submitVoiceBlob(blob, durationMs, {
+                suppressAutoSpeak: true,
+                returnResult: true,
+              });
+            }}
+          />
+        </Suspense>
       )}
 
       <Suspense fallback={null}>

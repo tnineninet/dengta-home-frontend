@@ -24,7 +24,7 @@ function connectionMessage(config) {
   }
   if (config.provider !== VOICE_OUTPUT_PROVIDERS.deepgram) {
     return config.configured
-      ? "当前沿用已连接的服务器默认语音。"
+      ? "已连接服务器内置神经网络语音（免 API Key，开箱即用）。"
       : "当前沿用服务器默认语音，但服务器尚未完成配置。";
   }
   if (!config.configured) return "Deepgram 尚缺 API Key 或音色模型。";
