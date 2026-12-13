@@ -89,7 +89,6 @@ test("Tier 1 GPU liberation eliminates full-viewport sky blurs, blur keyframes, 
   const sunGlassUi = read("src/sun-glass-ui.css");
   const sunGlassChat = read("src/sun-glass-chat.css");
   const polish = read("src/settings-media-polish.css");
-  const studioCss = read("src/studio-lighthouse.css");
   const backdrop = read("src/CelestialBackdrop.jsx");
 
   for (const selector of [
@@ -111,8 +110,6 @@ test("Tier 1 GPU liberation eliminates full-viewport sky blurs, blur keyframes, 
   assert.match(backdrop, /dengta:coast-video-enabled:v1/);
   assert.match(backdrop, /reducedMotion=\{reduceMotion \|\| lowPower \|\| !coastVideoEnabled\}/);
   assert.match(backdrop, /const shrinkCanvas =/);
-  assert.match(studioCss, /\.companion-status::before\s*\{[\s\S]*?animation:\s*none !important;/);
-  assert.match(studioCss, /\.xinchao-capsule-petal\s*\{[\s\S]*?box-shadow:\s*none !important;/);
 });
 
 test("Tier 2 typing isolation keeps App.jsx free of per-keystroke re-renders and memoizes heavy shells", () => {

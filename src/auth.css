@@ -735,3 +735,30 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.auth-inline-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  font-weight: 500;
+}
+
+.auth-inline-hint.is-warn {
+  color: #9f3e24;
+}
+
+.auth-inline-hint.is-ok {
+  color: #216645;
+}
+
+.auth-diag-hint.is-quota {
+  border-left-color: #b93a24;
+  background: rgba(185, 58, 36, 0.1);
+  color: #7e2518;
+}
+
+.auth-check-result.auth-check-quota {
+  color: #8a2c1d;
+  font-weight: 600;
+}

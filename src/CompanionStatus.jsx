@@ -246,7 +246,7 @@ function CompanionStatus({
       }
     };
     void load();
-    timer = window.setInterval(load, 60 * 1000);
+    timer = window.setInterval(load, 3 * 60 * 1000);
     return () => {
       cancelled = true;
       if (timer) window.clearInterval(timer);

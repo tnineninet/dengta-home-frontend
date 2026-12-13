@@ -177,8 +177,6 @@ import { isRandomMusicRequest } from "./music-request-intent.js";
 import CelestialBackdrop from "./CelestialBackdrop";
 import LegacyCoastBackdrop from "./LegacyCoastBackdrop";
 import SunGlassTimeDeck from "./SunGlassTimeDeck";
-import StudioLighthouseRail from "./StudioLighthouseRail.jsx";
-import "./studio-lighthouse.css";
 import FeatureAtmosphere from "./FeatureAtmosphere";
 import RainbowAgentMark from "./RainbowAgentMark";
 import SettingsFlowField from "./SettingsFlowField";
@@ -489,8 +487,11 @@ function DeferredFeature({ label }) {
 
 const PUSH_CURSOR_KEY = "dengta_push_cursor";
 const PUSH_SEEN_IDS_KEY = "dengta_push_seen_ids";
-const PUSH_POLL_INTERVAL_MS = 30 * 1000;
-const MOMENTS_POLL_INTERVAL_MS = 15 * 1000;
+const PUSH_POLL_INTERVAL_MS = 60 * 1000;
+const MOMENTS_POLL_INTERVAL_MS = 60 * 1000;
+const CHRONOS_HEARTBEAT_INTERVAL_MS = 3 * 60 * 1000;
+const FUN_LABS_ACTIVE_POLL_INTERVAL_MS = 3 * 60 * 1000;
+const FUN_LABS_IDLE_POLL_INTERVAL_MS = 10 * 60 * 1000;
 const EMOTION_UNDERSTANDING_KEY = "dengta_emotion_understanding_enabled";
 const VOICE_ANALYSIS_RETENTION_KEY = "dengta_voice_analysis_retention_enabled";
 const COMPANION_INTERACTION_DEBOUNCE_MS = 220;
@@ -1871,39 +1872,6 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       return false;
     }
   });
-  const [studioDrawerExpanded, setStudioDrawerExpanded] = useState(() => {
-    try {
-      return readAccountStorage(globalThis.localStorage, "dengta:studio-rail-expanded:v1", accountStorageScope) === "1";
-    } catch {
-      return false;
-    }
-  });
-  useEffect(() => {
-    try {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- sync account-scoped drawer preference on account switch
-      setStudioDrawerExpanded(
-        readAccountStorage(globalThis.localStorage, "dengta:studio-rail-expanded:v1", accountStorageScope) === "1",
-      );
-    } catch {
-      setStudioDrawerExpanded(false);
-    }
-  }, [accountStorageScope]);
-  const toggleStudioDrawer = useCallback(() => {
-    setStudioDrawerExpanded((current) => {
-      const next = !current;
-      try {
-        writeAccountStorage(
-          globalThis.localStorage,
-          "dengta:studio-rail-expanded:v1",
-          accountStorageScope,
-          next ? "1" : "0",
-        );
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
-  }, [accountStorageScope]);
   const toggleCottonDesktopPet = useCallback((next) => {
     setCottonDesktopPetEnabled((current) => {
       const value = typeof next === "boolean" ? next : !current;
@@ -3852,6 +3820,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
 
     async function pollPushMessages() {
       if (cancelled || pollInFlight || !navigator.onLine) return;
+      if (document.visibilityState === "hidden") return;
 
       const since = localStorage.getItem(pushCursorKey);
       if (!since) return;
@@ -3982,7 +3951,6 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     let cancelled = false;
     let heartbeatInFlight = false;
     let timerId;
-    const CHRONOS_HEARTBEAT_INTERVAL_MS = 45_000;
 
     async function runChronosHeartbeatTick() {
       if (cancelled || heartbeatInFlight || !navigator.onLine) return null;
@@ -8245,10 +8213,18 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
 
   useEffect(() => {
     if (visualPreview) return undefined;
+    let lastRefreshAt = Date.now();
     void refreshFunLabs();
     const timer = setInterval(() => {
-      if (document.visibilityState !== "hidden") void refreshFunLabs();
-    }, 90_000);
+      if (document.visibilityState === "hidden") return;
+      const minInterval =
+        activeViewRef.current === "achievements"
+          ? FUN_LABS_ACTIVE_POLL_INTERVAL_MS
+          : FUN_LABS_IDLE_POLL_INTERVAL_MS;
+      if (Date.now() - lastRefreshAt < minInterval) return;
+      lastRefreshAt = Date.now();
+      void refreshFunLabs();
+    }, 60_000);
     return () => clearInterval(timer);
   }, [refreshFunLabs, visualPreview]);
 
@@ -11988,9 +11964,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     };
   });
   const handleRailNavigate = useCallback((view) => shellActionsRef.current?.changeView(view), []);
-  const handleRailNewChat = useCallback(() => shellActionsRef.current?.createSession(), []);
   const handleRailOpenSettings = useCallback(() => shellActionsRef.current?.openSettingsPanel(), []);
-  const handleOpenCommandPalette = useCallback(() => setCommandPaletteOpen(true), []);
   const handleListenTogether = useCallback(() => {
     setTogetherEntryMode("music");
     shellActionsRef.current?.changeView("music");
@@ -12000,9 +11974,8 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     shellActionsRef.current?.changeView("together");
   }, []);
   const handleOpenNavigation = useCallback(() => {
-    if (compactSidebar) setIsSidebarOpen(true);
-    else setStudioDrawerExpanded(true);
-  }, [compactSidebar]);
+    setIsSidebarOpen(true);
+  }, []);
   const handleStartBuiltInMusic = useCallback(() => {
     void shellActionsRef.current?.startBuiltInNowPlaying?.();
   }, []);
@@ -12046,8 +12019,6 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       className={`app-shell${
         chatSkinPreferences.reduceMotion ? " reduce-chat-motion" : ""
       }${isSettingsOpen ? " is-settings-open" : ""}${isSidebarOpen ? " is-sidebar-open" : ""}`}
-      data-studio-shell="lighthouse"
-      data-studio-rail={studioDrawerExpanded ? "expanded" : "collapsed"}
       data-chat-skin={chatSkinPreferences.skin}
       data-ornament-activity={chatSkinPreferences.ornamentActivity}
       data-chat-streaming={isSending ? "true" : "false"}
@@ -12101,27 +12072,11 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         />
       )}
 
-      <StudioLighthouseRail
-        activeView={activeView}
-        drawerExpanded={studioDrawerExpanded}
-        drawerId="studio-sidebar-drawer"
-        isOnline={isOnline}
-        isCreatingSession={isCreatingSession}
-        commandPaletteOpen={commandPaletteOpen}
-        isSettingsOpen={isSettingsOpen}
-        onToggleDrawer={toggleStudioDrawer}
-        onNavigate={handleRailNavigate}
-        onNewChat={handleRailNewChat}
-        onOpenCommandPalette={handleOpenCommandPalette}
-        onOpenSettings={handleRailOpenSettings}
-      />
-
       <aside
-          id="studio-sidebar-drawer"
           ref={sidebarRef}
           className={`sidebar ${isSidebarOpen ? "open" : ""}`}
-          inert={(compactSidebar ? !isSidebarOpen : !studioDrawerExpanded) ? true : undefined}
-          aria-hidden={(compactSidebar ? !isSidebarOpen : !studioDrawerExpanded) ? "true" : undefined}
+          inert={!isSidebarOpen && compactSidebar ? true : undefined}
+          aria-hidden={!isSidebarOpen && compactSidebar ? "true" : undefined}
         >
         <div className="brand">
           <span className="brand-icon">D</span>
