@@ -50,7 +50,7 @@ try {
   const { default: CottonPet } = await vite.ssrLoadModule('/src/CottonPet.jsx');
   let tree;
   await act(async () => { tree = TestRenderer.create(React.createElement(CottonPet, { accountScope: 'account-a', companionScope: 'companion' })); });
-  assert.equal(tree.root.findAllByType('canvas').length, 0, 'model rendering is explicitly opt-in');
+  assert.equal(tree.root.findAllByType('canvas').length, 1, '3D stage canvas mounts on enter');
   assert.equal(tree.root.findAllByProps({ 'aria-pressed': true }).length, 1);
   await act(async () => tree.update(React.createElement(CottonPet, { accountScope: 'account-c', companionScope: 'companion' })));
   assert.equal(tree.root.findAllByProps({ 'aria-pressed': true }).length, 0, 'changing account remounts independent local state');

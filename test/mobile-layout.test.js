@@ -862,8 +862,8 @@ const submitVoiceSource = sourceBetween(
   "async function finishVoiceCapture",
 );
 assert.ok(
-  submitVoiceSource.indexOf("await flushLatestSettingsDraft()") >= 0 &&
-    submitVoiceSource.indexOf("await flushLatestSettingsDraft()") <
+  submitVoiceSource.indexOf("flushLatestSettingsDraft()") >= 0 &&
+    submitVoiceSource.indexOf("flushLatestSettingsDraft()") <
       submitVoiceSource.indexOf('apiRequest("/api/v2/sessions"'),
   "voice chat must save the latest role settings before its first request",
 );

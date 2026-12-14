@@ -8,6 +8,15 @@ import { createServer } from "vite";
 import { AUTH_STATUS, createAuthSessionManager } from "../src/auth-session.js";
 import { settingsSaveScope } from "../src/settings-save-scope.js";
 import { hydrateChatHistory } from "../src/chat-history.js";
+import {
+  areRawMessageListsEquivalent,
+  mergeIncrementalMessages,
+  peekCachedHistory,
+  peekCachedHistoryEntry,
+  readCachedHistory,
+  setChatHistoryCacheScope,
+  writeCachedHistory,
+} from "../src/chat-history-cache.js";
 import { applyStoredMessageReferences } from "../src/message-reference.js";
 
 const ACCOUNT_A = "11111111-1111-4111-8111-111111111111", ACCOUNT_B = "22222222-2222-4222-8222-222222222222";
@@ -25,10 +34,12 @@ const actionsEnd = source.indexOf("\n  function openSessionDialog(", actionsStar
 const hydrateStart = source.indexOf("function hydrateSessionChatHistory(");
 const hydrateEnd = source.indexOf("\nfunction App(", hydrateStart);
 assert.ok(effectStart >= 0 && effectEnd > effectStart && actionsStart >= 0 && actionsEnd > actionsStart && hydrateStart >= 0 && hydrateEnd > hydrateStart);
-const bindings = ["useEffect", "activeSessionId", "historyRetryRevision", "historyLoadState", "setHistoryLoadState", "setHistoryRetryRevision", "historyLoadPendingRef", "setMessages", "setRecentAssistantMessageId", "messagesSessionIdRef", "messageLoadTokenRef", "streamingSessionIdRef", "activeSessionIdRef", "requestSessionHistory", "isHistoryScopeCurrent", "privateMediaScope", "recordOperationFailure", "describeOperationError", "hydrateChatHistory", "applyStoredMessageReferences", "canLeaveWorkspace", "chatScrollControllerRef", "abortChatRequest", "chatRequestRef", "closeComposerMenu", "requestStatusPanelClose", "setActiveSessionId", "setActiveView", "setIsSidebarOpen", "isSendingRef"];
+const bindings = ["useEffect", "activeSessionId", "historyRetryRevision", "historyLoadState", "setHistoryLoadState", "setHistoryRetryRevision", "historyLoadPendingRef", "setMessages", "setRecentAssistantMessageId", "messagesSessionIdRef", "messageLoadTokenRef", "streamingSessionIdRef", "activeSessionIdRef", "requestSessionHistory", "isHistoryScopeCurrent", "privateMediaScope", "recordOperationFailure", "describeOperationError", "hydrateChatHistory", "applyStoredMessageReferences", "canLeaveWorkspace", "chatScrollControllerRef", "abortChatRequest", "chatRequestRef", "closeComposerMenu", "requestStatusPanelClose", "setActiveSessionId", "setActiveView", "setIsSidebarOpen", "isSendingRef", "peekCachedHistory", "peekCachedHistoryEntry", "readCachedHistory", "writeCachedHistory", "mergeIncrementalMessages", "areRawMessageListsEquivalent"];
 const runActualAppHistory = new Function(...bindings, source.slice(hydrateStart, hydrateEnd) + "\n" + source.slice(effectStart, effectEnd) + "\n" + source.slice(actionsStart, actionsEnd) + "\nreturn { retrySessionHistory, chooseSession };");
 
+let harnessRunSeq = 0;
 async function harness({ initialSession = SESSION_A, streaming = false } = {}) {
+  const runId = ++harnessRunSeq;
   const names = ["window", "fetch", "localStorage", "IS_REACT_ACT_ENVIRONMENT", "__chatHistoryFixture"];
   const descriptors = Object.fromEntries(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   const stored = new Map(), timers = new Map(), requests = [];
@@ -48,14 +59,20 @@ async function harness({ initialSession = SESSION_A, streaming = false } = {}) {
   Object.defineProperty(globalThis, "window", { configurable: true, value: {
     setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; }, clearTimeout(id) { timers.delete(id); },
   } });
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: (url, options) => new Promise(resolve => {
-    assert.equal(new URL(url).origin, "http://chathistory.example.test", "history fixtures never contact production");
-    requests.push({ path: new URL(url).pathname, options,
-      respond(status, data, companion = COMPANION_A) { resolve(new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { ...(companion ? { "X-DengTa-Companion-Id": companion } : {}) } })); },
-      respondWith: resolve,
+  Object.defineProperty(globalThis, "fetch", { configurable: true, value: (url, options) => {
+    const parsedUrl = new URL(url);
+    assert.equal(parsedUrl.origin, "http://chathistory.example.test", "history fixtures never contact production");
+    if (parsedUrl.searchParams.has("limit")) {
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    return new Promise(resolve => {
+      requests.push({ path: parsedUrl.pathname, options,
+        respond(status, data, companion = COMPANION_A) { resolve(new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { ...(companion ? { "X-DengTa-Companion-Id": companion } : {}) } })); },
+        respondWith: resolve,
+      });
+      // Deliberately ignore transport abort: the real API and scope guard must reject stale work.
     });
-    // Deliberately ignore transport abort: the real API and scope guard must reject stale work.
-  }) });
+  } });
   const vite = await createServer({ configFile: false, root: fileURLToPath(new URL("..", import.meta.url)), envDir: false, appType: "custom", logLevel: "silent", server: { middlewareMode: true, hmr: false },
     define: { "import.meta.env.VITE_API_URL": JSON.stringify("http://chathistory.example.test"), "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(""), "import.meta.env.VITE_SUPABASE_ANON_KEY": JSON.stringify("") },
     plugins: [{ name: "history-fictional-auth", enforce: "pre", transform(code, id) {
@@ -78,7 +95,8 @@ async function harness({ initialSession = SESSION_A, streaming = false } = {}) {
     const activeSessionIdRef = React.useRef(activeSessionId), isSendingRef = React.useRef(false);
     const chatScrollControllerRef = React.useRef({ open() {} }), chatRequestRef = React.useRef(null);
     const { request: requestSessionHistory, isCurrent: isHistoryScopeCurrent } = useMemoryUiRequest(privateMediaScope);
-    const actions = runActualAppHistory(React.useEffect, activeSessionId, historyRetryRevision, historyLoadState, setHistoryLoadState, setHistoryRetryRevision, historyLoadPendingRef, setMessages, () => {}, messagesSessionIdRef, messageLoadTokenRef, streamingSessionIdRef, activeSessionIdRef, requestSessionHistory, isHistoryScopeCurrent, privateMediaScope, diagnostics.recordOperationFailure, describeOperationError, hydrateChatHistory, applyStoredMessageReferences, () => true, chatScrollControllerRef, () => {}, chatRequestRef, () => {}, () => {}, setActiveSessionId, setActiveView, setIsSidebarOpen, isSendingRef);
+    setChatHistoryCacheScope(`${privateMediaScope}::run-${runId}`);
+    const actions = runActualAppHistory(React.useEffect, activeSessionId, historyRetryRevision, historyLoadState, setHistoryLoadState, setHistoryRetryRevision, historyLoadPendingRef, setMessages, () => {}, messagesSessionIdRef, messageLoadTokenRef, streamingSessionIdRef, activeSessionIdRef, requestSessionHistory, isHistoryScopeCurrent, privateMediaScope, diagnostics.recordOperationFailure, describeOperationError, hydrateChatHistory, applyStoredMessageReferences, () => true, chatScrollControllerRef, () => {}, chatRequestRef, () => {}, () => {}, setActiveSessionId, setActiveView, setIsSidebarOpen, isSendingRef, peekCachedHistory, peekCachedHistoryEntry, readCachedHistory, writeCachedHistory, mergeIncrementalMessages, areRawMessageListsEquivalent);
     controls = { ...actions, setMessages, historyLoadPendingRef, messageLoadTokenRef, streamingSessionIdRef, isSendingRef };
     React.useLayoutEffect(() => { snapshot = { activeSessionId, messages, historyLoadState, historyRetryRevision }; });
     return null;

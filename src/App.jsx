@@ -6943,6 +6943,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         {
           session_id: sessionId,
           message: text,
+          ...(liveHooks ? { voice_channel: true } : {}),
           client_time: shanghaiClientTime(),
           timezone: settings.timezone || detectBrowserTimeZone() || SHANGHAI_TIME_ZONE,
           emotion_understanding_enabled: emotionUnderstandingEnabled,

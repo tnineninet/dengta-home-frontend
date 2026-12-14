@@ -30,6 +30,9 @@ function fixture({ save = Promise.resolve(true), model = Promise.resolve(), pres
     chatRequestRef: { current: null }, componentMountedRef: { current: true },
     sessionModelSaveQueueRef: { current: model }, attachmentsToSend: [{ id: "fake-file", released: false }],
     preserveComposer: preserve, stage: "", notice: "", sending: false, reached: 0,
+    isGovernanceContinuation: false, options: {}, skipLiveVisuals: false,
+    attachmentStorageMode: "persistent", livePerceptionSnapshotRef: { current: null },
+    pendingWakeWordTriggeredRef: { current: false }, livePerceptionControllerRef: { current: null },
     abortChatRequest: abort, releaseChatRequestAttachments: release,
     refreshDeviceActivityContext: () => Promise.resolve(), flushLatestSettingsDraft: () => save,
   };

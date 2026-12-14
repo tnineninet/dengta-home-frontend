@@ -6,7 +6,7 @@ assert.deepEqual(appendThinkingStatus([], "preparing_request"), [
   "正在准备并发送这条消息",
 ]);
 
-const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
+const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const sendStart = app.indexOf("async function sendMessage()");
 const sendEnd = app.indexOf("sendMessageRef.current = sendMessage", sendStart);
 assert.ok(sendStart >= 0 && sendEnd > sendStart);
@@ -42,7 +42,8 @@ assert.match(
 );
 assert.ok(
   sendHandler.indexOf("setMessages((current) =>") <
-    sendHandler.indexOf("await Promise.race("),
+    sendHandler.indexOf("await Promise.race([\n        deviceActivityRefresh") &&
+    sendHandler.indexOf("await Promise.race([\n        deviceActivityRefresh") > 0,
   "the visible assistant draft must render before the native device refresh finishes",
 );
 

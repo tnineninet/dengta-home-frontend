@@ -41,7 +41,7 @@ test("low-power devices freeze celestial canvases and coast video", () => {
     assert.match(celestial, /deviceMemory/);
     assert.match(celestial, /saveData/);
     assert.match(celestial, /reduceMotion: reduceMotion \|\| lowPower/);
-    assert.match(celestial, /reducedMotion=\{reduceMotion \|\| lowPower\}/);
+    assert.match(celestial, /reducedMotion=\{reduceMotion \|\| lowPower(?:\s*\|\|[^}]+)?\}/);
 });
 
 

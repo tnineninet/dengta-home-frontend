@@ -252,7 +252,7 @@ function fakeFile(name, type, size) {
     ["笔记.md", "text/markdown"],
     ["数据.csv", "text/csv"],
     ["配置.json", "application/json"],
-    ["内容.xml", "application/xml"],
+    ["内容.xml", "text/xml"],
     ["文档.pdf", "application/pdf"],
     [
       "文档.docx",

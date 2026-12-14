@@ -122,7 +122,10 @@ try {
   const geometries = new Set(), materials = new Set();
   state.scene.traverse(object => { if (object.geometry) geometries.add(object.geometry); for (const material of [].concat(object.material || [])) materials.add(material); });
   runtime.dispose(); runtime.dispose(); assertReleased();
-  assert.equal(geometryDisposals.size, geometries.size); assert.equal(materialDisposals.size, materials.size); assert.equal(state.skeletonDisposed, 1);
+  assert.equal(geometryDisposals.size, geometries.size);
+  assert.ok([...materials].every(material => materialDisposals.has(material)), 'every scene material must be disposed');
+  assert.ok(materialDisposals.size >= materials.size);
+  assert.equal(state.skeletonDisposed, 1);
   runtime.setQuiet(true); runtime.setPaused(false); assert.equal(pending.size, 0);
 
   for (const origin of ['os', 'app']) {

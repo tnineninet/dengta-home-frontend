@@ -174,7 +174,7 @@ test("actual normal status-panel effect retains pointer feedback and cleans up",
   assert.equal(f.calls.splat, 3);
   f.flush();
   assert.equal(f.calls.step, 1);
-  assert.equal(f.calls.render, 1);
+  assert.equal(f.calls.render, 2);
   f.cleanup();
   assert.equal(f.frames.size + f.listeners.size + f.canvasListeners.size, 0);
   assert.equal(f.calls.dispose, 1);

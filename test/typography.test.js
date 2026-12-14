@@ -146,7 +146,7 @@ test("the web shell keeps the font optional instead of preloading the 7.4MB face
   assert.match(html, /mobile \? "system" : "standard"/);
   assert.doesNotMatch(html, /preload\.href = "\/fonts\/DengTaSans-cjk-v2\.woff2"/);
   assert.doesNotMatch(html, /preload\.as = "font"/);
-  assert.match(sw, /CACHE_NAME = "dengta-home-v38-immersive-chat"/);
+  assert.match(sw, /CACHE_NAME = "dengta-home-v39-local-agent-studio"/);
   assert.ok(
     fs.statSync(bundledFontPath).size > 7_000_000,
     "the standard font must include the complete CJK coverage instead of the old UI subset",

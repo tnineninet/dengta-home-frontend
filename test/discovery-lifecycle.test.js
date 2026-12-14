@@ -45,6 +45,7 @@ const vite=await createServer({configFile:false,envFile:false,root:fileURLToPath
       const funToken=useMemo(()=>({scope:privateMediaScope}),[privateMediaScope]);
       const funTokenRef=useRef(funToken);funTokenRef.current=funToken;
       const [notice,setNotice]=useState("");
+      const visualPreview=false;
       const openCompanionActivity=()=>{};
       ${scope}${state}${render}
       fixture.api={loadDiscover,read:()=>({discoverState,notice})};

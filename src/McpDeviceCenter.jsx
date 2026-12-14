@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest } from "./api";
 import { settingsServiceErrorMessage } from "./settings-service-errors";
+import {
+  DEFAULT_VOICE_MCP_PROFILE,
+  deleteVoiceMcpConfig,
+  discoverVoiceMcpEndpoint,
+  getVoiceMcpConfig,
+  saveVoiceMcpConfig,
+  testVoiceMcpConfig,
+} from "./voice-mcp-api";
 
 const EMPTY_DRAFT = {
   name: "",
@@ -186,19 +194,42 @@ export default function McpDeviceCenter() {
   const [discovery, setDiscovery] = useState(null);
   const [busy, setBusy] = useState("");
   const [feedback, setFeedback] = useState("");
-    const [mcpApps, setMcpApps] = useState(FALLBACK_MCP_APPS);
+  const [mcpApps, setMcpApps] = useState(FALLBACK_MCP_APPS);
+  const voiceMcpDirtyRef = useRef(false);
+  const [voiceMcp, setVoiceMcp] = useState(DEFAULT_VOICE_MCP_PROFILE);
+  const [voiceMcpLoaded, setVoiceMcpLoaded] = useState(false);
+  const [voiceMcpBusy, setVoiceMcpBusy] = useState("");
+  const [voiceMcpFeedback, setVoiceMcpFeedback] = useState(null);
+  const [voiceMcpTestReceipt, setVoiceMcpTestReceipt] = useState(null);
 
   useEffect(() => {
+    let active = true;
     mcpRequest("/api/mcp/connections/status")
-      .then((data) => setStatus({ ...data, checking: false }))
-      .catch((error) => setStatus({ checking: false, available: false, message: error.message }));
+      .then((data) => { if (active) setStatus({ ...data, checking: false }); })
+      .catch((error) => { if (active) setStatus({ checking: false, available: false, message: error.message }); });
     mcpRequest("/api/mcp/connections/manage")
-      .then((data) => setConnections(data.connections || []))
-      .catch((error) => setFeedback(error.message))
-      .finally(() => setLoaded(true));
-      mcpRequest("/api/v2/mcp/catalog")
-        .then((data) => { if (Array.isArray(data.apps) && data.apps.length) setMcpApps(data.apps); })
-        .catch(() => {});
+      .then((data) => { if (active) setConnections(data.connections || []); })
+      .catch((error) => { if (active) setFeedback(error.message); })
+      .finally(() => { if (active) setLoaded(true); });
+    mcpRequest("/api/v2/mcp/catalog")
+      .then((data) => { if (active && Array.isArray(data.apps) && data.apps.length) setMcpApps(data.apps); })
+      .catch(() => {});
+    getVoiceMcpConfig()
+      .then((data) => {
+        if (!active) return;
+        if (data?.voice_mcp && !voiceMcpDirtyRef.current) {
+          setVoiceMcp(data.voice_mcp);
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setVoiceMcpFeedback({ tone: "error", text: error?.message || "读取自定义语音 MCP 配置失败，可稍后重试。" });
+        }
+      })
+      .finally(() => {
+        if (active) setVoiceMcpLoaded(true);
+      });
+    return () => { active = false; };
   }, []);
 
   const enabledTools = useMemo(
@@ -291,6 +322,137 @@ export default function McpDeviceCenter() {
     setConnections((current) => current.map((item) => (item.id === id ? transform(item) : item)));
   }
 
+  function updateVoiceMcpField(updater, { resetDiscovery = false } = {}) {
+    voiceMcpDirtyRef.current = true;
+    setVoiceMcp((current) => {
+      const next = typeof updater === "function" ? updater(current) : { ...current, ...updater };
+      if (!resetDiscovery) return next;
+      return {
+        ...next,
+        discovered_tools: [],
+        stt_tool: "",
+        tts_tool: "",
+        last_status: "untested",
+        last_error: null,
+      };
+    });
+    if (resetDiscovery) {
+      setVoiceMcpTestReceipt(null);
+      setVoiceMcpFeedback(null);
+    }
+  }
+
+  async function handleDiscoverVoiceMcp() {
+    setVoiceMcpBusy("discover");
+    setVoiceMcpFeedback(null);
+    setVoiceMcpTestReceipt(null);
+    try {
+      const data = await discoverVoiceMcpEndpoint(voiceMcp);
+      const nextTools = Array.isArray(data.tools) ? data.tools : [];
+      const nextToolNames = new Set(nextTools.map((tool) => tool.name));
+      setVoiceMcp((current) => ({
+        ...current,
+        protocol_version: data.protocol_version || current.protocol_version,
+        discovered_tools: nextTools,
+        stt_tool:
+          current.stt_tool && nextToolNames.has(current.stt_tool)
+            ? current.stt_tool
+            : data.suggested_stt_tool || "",
+        tts_tool:
+          current.tts_tool && nextToolNames.has(current.tts_tool)
+            ? current.tts_tool
+            : data.suggested_tts_tool || "",
+      }));
+      setVoiceMcpFeedback({
+        tone: "success",
+        text:
+          data.protocol_mode === "http_rest"
+            ? `HTTP 语音接口校验通过：STT → ${data.stt_url_preview}，TTS → ${data.tts_url_preview}`
+            : `已连接 ${data.server_name || "自定义语音 MCP"}，发现 ${nextTools.length} 个工具${data.suggested_stt_tool ? `，推荐 STT: ${data.suggested_stt_tool}` : ""}${data.suggested_tts_tool ? `，推荐 TTS: ${data.suggested_tts_tool}` : ""}。`,
+      });
+    } catch (error) {
+      setVoiceMcpFeedback({ tone: "error", text: error.message });
+    } finally {
+      setVoiceMcpBusy("");
+    }
+  }
+
+  async function handleSaveVoiceMcp(event) {
+    event?.preventDefault?.();
+    setVoiceMcpBusy("save");
+    setVoiceMcpFeedback(null);
+    setVoiceMcpTestReceipt(null);
+    try {
+      const saved = await saveVoiceMcpConfig(voiceMcp);
+      voiceMcpDirtyRef.current = false;
+      setVoiceMcp(saved);
+      setVoiceMcpFeedback({
+        tone: "success",
+        text: saved.enabled
+          ? "自定义语音 MCP 接口已加密保存并启用。"
+          : "自定义语音 MCP 配置已保存（当前未启用，将继续使用服务器默认语音）。",
+      });
+    } catch (error) {
+      setVoiceMcpFeedback({ tone: "error", text: error.message });
+    } finally {
+      setVoiceMcpBusy("");
+    }
+  }
+
+  async function handleTestVoiceMcp() {
+    setVoiceMcpBusy("test");
+    setVoiceMcpFeedback(null);
+    setVoiceMcpTestReceipt(null);
+    try {
+      const receipt = await testVoiceMcpConfig(voiceMcp);
+      setVoiceMcpTestReceipt(receipt);
+      setVoiceMcp((current) => ({
+        ...current,
+        last_status: "connected",
+        last_error: null,
+        discovered_tools: Array.isArray(receipt.discovered_tools) && receipt.discovered_tools.length
+          ? receipt.discovered_tools
+          : current.discovered_tools,
+      }));
+      setVoiceMcpFeedback({
+        tone: "success",
+        text: `连通自测通过（耗时 ${receipt.latency_ms}ms${receipt.tts_tested ? `，实测返回音频 ${receipt.sample_audio_bytes} 字节 / ${receipt.sample_audio_mime}` : ""}）。`,
+      });
+    } catch (error) {
+      setVoiceMcp((current) => ({
+        ...current,
+        last_status: "error",
+        last_error: error.message,
+      }));
+      setVoiceMcpFeedback({ tone: "error", text: error.message });
+    } finally {
+      setVoiceMcpBusy("");
+    }
+  }
+
+  async function handleResetVoiceMcp() {
+    if (typeof window !== "undefined" && typeof window.confirm === "function") {
+      const confirmed = window.confirm("确定要清除已保存的自定义语音 MCP 配置与加密令牌，并恢复服务器默认语音引擎吗？");
+      if (!confirmed) return;
+    }
+    setVoiceMcpBusy("delete");
+    setVoiceMcpFeedback(null);
+    setVoiceMcpTestReceipt(null);
+    try {
+      await deleteVoiceMcpConfig();
+      voiceMcpDirtyRef.current = false;
+      setVoiceMcp(DEFAULT_VOICE_MCP_PROFILE);
+      setVoiceMcpFeedback({
+        tone: "info",
+        text: "已清除自定义语音 MCP 配置，恢复服务器默认语音引擎。",
+      });
+    } catch (error) {
+      setVoiceMcpFeedback({ tone: "error", text: error.message });
+    } finally {
+      setVoiceMcpBusy("");
+    }
+  }
+
   async function saveConnection(connection) {
     setBusy(`save-${connection.id}`);
     setFeedback("");
@@ -300,6 +462,7 @@ export default function McpDeviceCenter() {
         body: {
           name: connection.name,
           enabled: connection.enabled,
+          voice_enabled: connection.voice_enabled !== false,
           auth_type: connection.auth_type,
           auth_header: connection.auth_header,
           protocol_version: connection.protocol_version,
@@ -543,6 +706,10 @@ export default function McpDeviceCenter() {
                   <input type="checkbox" checked={connection.enabled === true} onChange={(event) => editConnection(connection.id, (current) => ({ ...current, enabled: event.target.checked }))} />
                   <span><strong>启用此连接</strong><small>关闭后，聊天模型看不到这里的任何工具</small></span>
                 </label>
+                <label className="mcp-enable-toggle">
+                  <input type="checkbox" checked={connection.voice_enabled !== false} onChange={(event) => editConnection(connection.id, (current) => ({ ...current, voice_enabled: event.target.checked }))} />
+                  <span><strong>允许语音对话调用此设备</strong><small>开启后，Live 通话与语音消息可优先触发该设备的已授权工具</small></span>
+                </label>
                 {connection.auth_type !== "none" && (
                   <label className="mcp-credential-update">
                     更新访问令牌（可留空）
@@ -592,7 +759,285 @@ export default function McpDeviceCenter() {
         </>
       )}
 
-      <details className="mcp-tutorial">
+          <form className="mcp-form" onSubmit={handleSaveVoiceMcp} aria-label="自定义语音 MCP 接口配置">
+            <div className="mcp-device-heading">
+              <div>
+                <h4>自定义语音 MCP 接口（STT / TTS / 语音动作桥接）</h4>
+                <p className="card-hint">
+                  可自定义接入你的 Streamable HTTP MCP 语音服务或自定义 HTTP 语音网关（支持自由绑定语音识别 STT、语音合成 TTS 与语音专属动作工具；令牌仅服务端 AES-GCM 加密保存，默认失败自动回退服务器内置免费神经语音）。
+                </p>
+              </div>
+              <span
+                className={`status-chip ${voiceMcp.credential_state === "needs_reentry" || voiceMcp.last_status === "error" ? "error" : voiceMcp.enabled && voiceMcp.last_status === "connected" ? "online" : "pending"}`}
+                style={{ flexShrink: 0, whiteSpace: "nowrap" }}
+              >
+                {!voiceMcpLoaded
+                  ? "读取中…"
+                  : voiceMcp.credential_state === "needs_reentry"
+                    ? "需重填令牌"
+                    : voiceMcp.last_status === "error"
+                      ? "连接异常"
+                      : voiceMcp.enabled
+                        ? (voiceMcp.last_status === "connected" ? "已接通" : "已启用")
+                        : "默认服务器语音"}
+              </span>
+            </div>
+            {voiceMcp.credential_state === "needs_reentry" && (
+              <p className="mcp-connection-error" role="alert">
+                服务端加密密钥已轮换，原访问令牌无法解密。请重新输入访问令牌后保存，或取消勾选启用 / 点击下方「恢复默认」。
+              </p>
+            )}
+            {voiceMcp.last_status === "error" && voiceMcp.last_error && (
+              <p className="mcp-connection-error" role="status">
+                最近一次连接异常：{voiceMcp.last_error}
+              </p>
+            )}
+            <div className="mcp-form-grid">
+              <label>
+                接入协议模式
+                <select
+                  value={voiceMcp.protocol_mode}
+                  onChange={(e) => updateVoiceMcpField({ protocol_mode: e.target.value }, { resetDiscovery: true })}
+                >
+                  <option value="mcp_jsonrpc">标准 MCP（Streamable HTTP / JSON-RPC 2.0）</option>
+                  <option value="http_rest">自定义 HTTP 语音接口（HerVoice / OpenAI Whisper &amp; TTS）</option>
+                </select>
+              </label>
+              <label>
+                自定义语音接口地址（HTTPS）
+                <input
+                  type="url"
+                  value={voiceMcp.endpoint}
+                  onChange={(e) => updateVoiceMcpField({ endpoint: e.target.value }, { resetDiscovery: true })}
+                  placeholder={voiceMcp.protocol_mode === "mcp_jsonrpc" ? "https://你的域名/mcp" : "https://你的语音网关域名"}
+                />
+              </label>
+              <label>
+                鉴权方式
+                <select
+                  value={voiceMcp.auth_type}
+                  onChange={(e) => {
+                    const nextAuthType = e.target.value;
+                    updateVoiceMcpField((c) => ({
+                      ...c,
+                      auth_type: nextAuthType,
+                      auth_header:
+                        nextAuthType === "custom_header" && (!c.auth_header || c.auth_header === "Authorization")
+                          ? "X-API-Key"
+                          : c.auth_header,
+                    }));
+                  }}
+                >
+                  <option value="none">无需授权</option>
+                  <option value="bearer">Bearer 令牌</option>
+                  <option value="custom_header">自定义请求头</option>
+                </select>
+              </label>
+              {voiceMcp.auth_type === "custom_header" && (
+                <label>
+                  自定义请求头名称
+                  <input
+                    value={voiceMcp.auth_header}
+                    onChange={(e) => updateVoiceMcpField({ auth_header: e.target.value })}
+                    placeholder="X-API-Key"
+                  />
+                </label>
+              )}
+              {voiceMcp.auth_type !== "none" && (
+                <label>
+                  访问令牌（服务端加密保存）
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={voiceMcp.credential || ""}
+                    onChange={(e) => updateVoiceMcpField({ credential: e.target.value })}
+                    placeholder={voiceMcp.auth_configured ? "已加密保存；更换地址或轮换密钥时填写新值" : "输入 Bearer / API 令牌"}
+                  />
+                </label>
+              )}
+              {voiceMcp.protocol_mode === "mcp_jsonrpc" ? (
+                <>
+                  <label>
+                    STT 语音识别工具名（可选）
+                    <input
+                      value={voiceMcp.stt_tool}
+                      onChange={(e) => updateVoiceMcpField({ stt_tool: e.target.value })}
+                      placeholder="例如 whisper_transcribe（点击探测可自动填入）"
+                    />
+                  </label>
+                  <label>
+                    TTS 语音合成工具名（可选）
+                    <input
+                      value={voiceMcp.tts_tool}
+                      onChange={(e) => updateVoiceMcpField({ tts_tool: e.target.value })}
+                      placeholder="例如 speak_tts（点击探测可自动填入）"
+                    />
+                  </label>
+                </>
+              ) : (
+                <>
+                  <label>
+                    STT 相对路径
+                    <input
+                      value={voiceMcp.stt_path}
+                      onChange={(e) => updateVoiceMcpField({ stt_path: e.target.value })}
+                      placeholder="/api/voice/upload 或 /v1/audio/transcriptions"
+                    />
+                  </label>
+                  <label>
+                    TTS 相对路径
+                    <input
+                      value={voiceMcp.tts_path}
+                      onChange={(e) => updateVoiceMcpField({ tts_path: e.target.value })}
+                      placeholder="/v1/audio/speech"
+                    />
+                  </label>
+                  <label>
+                    STT 模型名（OpenAI 兼容接口可选）
+                    <input
+                      value={voiceMcp.stt_model}
+                      onChange={(e) => updateVoiceMcpField({ stt_model: e.target.value })}
+                      placeholder="例如 whisper-1"
+                    />
+                  </label>
+                </>
+              )}
+              <label>
+                默认音色 ID（可选）
+                <input
+                  value={voiceMcp.default_voice}
+                  onChange={(e) => updateVoiceMcpField({ default_voice: e.target.value })}
+                  placeholder="留空则跟随当前通话音色"
+                />
+              </label>
+            </div>
+            <label className="mcp-enable-toggle">
+              <input
+                type="checkbox"
+                checked={voiceMcp.enabled === true}
+                onChange={(e) => updateVoiceMcpField({ enabled: e.target.checked })}
+              />
+              <span><strong>启用自定义语音 MCP 接口</strong><small>仅当前账号生效，不影响其它用户</small></span>
+            </label>
+            <label className="mcp-enable-toggle">
+              <input
+                type="checkbox"
+                checked={voiceMcp.stt_enabled === true}
+                onChange={(e) => updateVoiceMcpField({ stt_enabled: e.target.checked })}
+              />
+              <span><strong>使用此接口处理语音识别（STT）</strong><small>Live 通话与语音消息优先经此接口转写</small></span>
+            </label>
+            <label className="mcp-enable-toggle">
+              <input
+                type="checkbox"
+                checked={voiceMcp.tts_enabled === true}
+                onChange={(e) => updateVoiceMcpField({ tts_enabled: e.target.checked })}
+              />
+              <span><strong>使用此接口处理语音合成（TTS）</strong><small>Live 逐句发声与消息朗读优先经此接口合成</small></span>
+            </label>
+            <label className="mcp-enable-toggle">
+              <input
+                type="checkbox"
+                checked={voiceMcp.fallback_to_server_default !== false}
+                onChange={(e) => updateVoiceMcpField({ fallback_to_server_default: e.target.checked })}
+              />
+              <span><strong>异常时自动回退服务器默认语音（推荐）</strong><small>自定义服务离线或超时时自动降级，避免通话中断</small></span>
+            </label>
+            {voiceMcp.protocol_mode === "mcp_jsonrpc" && (
+              <label className="mcp-enable-toggle">
+                <input
+                  type="checkbox"
+                  checked={voiceMcp.expose_in_chat === true}
+                  onChange={(e) => updateVoiceMcpField({ expose_in_chat: e.target.checked })}
+                />
+                <span><strong>同时在普通文字聊天中开放此语音 MCP 动作工具</strong><small>默认仅在语音对话与 Live 通话中生效</small></span>
+              </label>
+            )}
+            {voiceMcp.protocol_mode === "mcp_jsonrpc" && (voiceMcp.discovered_tools || []).length > 0 && (
+              <div className="mcp-tool-list">
+                {voiceMcp.discovered_tools
+                  .filter((t) => t.name !== voiceMcp.stt_tool && t.name !== voiceMcp.tts_tool)
+                  .map((tool) => (
+                    <label key={`vmcp-${tool.name}`}>
+                      <span>
+                        <strong>{tool.name}</strong>
+                        <small>{tool.description || "语音 MCP 扩展动作工具"}</small>
+                      </span>
+                      <select
+                        aria-label={`语音 MCP ${tool.name} 自动执行权限`}
+                        value={voiceMcp.tool_policies?.[tool.name] === "auto" ? "auto" : "disabled"}
+                        onChange={(e) =>
+                          updateVoiceMcpField((c) => ({
+                            ...c,
+                            tool_policies: { ...(c.tool_policies || {}), [tool.name]: e.target.value },
+                          }))
+                        }
+                      >
+                        <option value="disabled">{policyLabel("disabled")}</option>
+                        <option value="auto">{policyLabel("auto")}</option>
+                      </select>
+                    </label>
+                  ))}
+              </div>
+            )}
+            <div className="mcp-card-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={Boolean(voiceMcpBusy) || !voiceMcp.endpoint.trim()}
+                onClick={handleDiscoverVoiceMcp}
+              >
+                {voiceMcpBusy === "discover" ? "探测中…" : "探测工具并自动匹配"}
+              </button>
+              <button
+                type="submit"
+                className="primary-button"
+                disabled={Boolean(voiceMcpBusy) || !voiceMcp.endpoint.trim()}
+              >
+                {voiceMcpBusy === "save" ? "保存中…" : "保存语音 MCP 配置"}
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={Boolean(voiceMcpBusy) || !voiceMcp.endpoint.trim()}
+                onClick={handleTestVoiceMcp}
+              >
+                {voiceMcpBusy === "test" ? "自测中…" : "全链路连通自测"}
+              </button>
+              {(voiceMcp.id || voiceMcp.configured) && (
+                <button
+                  type="button"
+                  className="danger-outline-button"
+                  disabled={Boolean(voiceMcpBusy)}
+                  onClick={handleResetVoiceMcp}
+                >
+                  恢复默认
+                </button>
+              )}
+            </div>
+            {voiceMcpFeedback?.text && (
+              <p
+                className={voiceMcpFeedback.tone === "error" ? "mcp-connection-error" : "mcp-discovery-result"}
+                role="status"
+              >
+                {voiceMcpFeedback.text}
+              </p>
+            )}
+            {voiceMcpTestReceipt && (
+              <div className="mcp-discovery-result">
+                <strong>自测回执 · {voiceMcpTestReceipt.protocol_mode}</strong>
+                <span>
+                  耗时 {voiceMcpTestReceipt.latency_ms}ms · STT {voiceMcpTestReceipt.stt_ready ? "就绪" : "未开启"} · TTS{" "}
+                  {voiceMcpTestReceipt.tts_ready ? "就绪" : "未开启"}
+                  {voiceMcpTestReceipt.sample_audio_bytes > 0
+                    ? ` · 音频 ${voiceMcpTestReceipt.sample_audio_bytes}B (${voiceMcpTestReceipt.sample_audio_mime})`
+                    : ""}
+                </span>
+              </div>
+            )}
+          </form>
+
+          <details className="mcp-tutorial">
         <summary>语音接入 MCP 教程 &amp; 自证检查清单（怎么连 / 怎么喊 / 怎么证明真执行了）</summary>
         <div>
           <h4>3 步接通「张嘴说话 → 执行 MCP → 语音回执」</h4>

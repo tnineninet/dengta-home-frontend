@@ -136,11 +136,11 @@ test("the settings flow stays GPU-backed and freezes its visible frame while scr
 test("the sky does not repaint invisible weather layers at animation speed", () => {
   const backdropSource = read("src/CelestialBackdrop.jsx");
 
-  assert.match(backdropSource, /const hasVisibleMotion =/);
-  assert.match(backdropSource, /const starsVisible = sky\.night > 0\.08/);
+  assert.match(backdropSource, /const weatherMotion = mode === "cloudy" \|\| mode === "rain" \|\| mode === "storm"/);
+  assert.match(backdropSource, /reducedMotion:\s*reduceMotion/);
   assert.match(
     backdropSource,
-    /createVisualLoop\(paint, \{ animated: hasVisibleMotion/,
+    /createVisualLoop\(paint,\s*\{\s*animated:\s*!compact \|\| weatherMotion/,
   );
 });
 

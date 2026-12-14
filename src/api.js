@@ -276,6 +276,9 @@ export function buildStreamChatFormData(
     public_reasoning_summary: payload.public_reasoning_summary === true ? "true" : "false",
     nursery_overhear_paused: payload.nursery_overhear_paused === true ? "true" : "false",
   };
+  if (payload.voice_channel === true) {
+    fields.voice_channel = "true";
+  }
   if (
     payload.message_reference !== undefined &&
     payload.message_reference !== null &&

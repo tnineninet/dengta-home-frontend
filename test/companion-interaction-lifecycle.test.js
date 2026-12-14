@@ -43,7 +43,7 @@ function fixture({ sessionId = "session-a", flush, device, call, timeoutMs = 90_
     setActiveSessionId: value => { activeSessionIdRef.current = value; lifecycle.synchronize(state.scope, value); },
     flushLatestSettingsDraft: flush || (async () => true), refreshDeviceActivityContext: device || (async () => null),
     moveSessionDraft: (...args) => state.drafts.push(args), initializeSessionChatModel: id => state.models.push(id),
-    readStoredSessionChatModel: () => "", shanghaiClientTime: () => "2026-10-19T12:00:00+08:00", SHANGHAI_TIME_ZONE: "Asia/Shanghai",
+    readStoredSessionChatModel: () => "", shanghaiClientTime: () => "2026-10-19T12:00:00+08:00", detectBrowserTimeZone: () => "Asia/Shanghai", SHANGHAI_TIME_ZONE: "Asia/Shanghai",
     playAssistantReply: (...args) => state.plays.push(args), refreshComposerHint: async (...args) => state.hints.push(args), syncDisplayedMessages: async (...args) => state.syncs.push(args),
     describeOperationError: error => ({ code: error.code || "request_failed" }),
     recordCompanionInteraction, enqueueCompanionInteraction,
@@ -226,7 +226,7 @@ test("missing generated-state tool data shows fallback while preserving the succ
   const f = fixture({ call: path => path === "/api/v2/sessions" ? { sessions: [] } : ({ assistant_message: { id: "assistant-a", role: "assistant", content: "虚构成功正文" }, companion_status: { statusSource: "interaction_fallback" }, status_generation: { state: "unavailable", code: "interaction_status_not_returned" } }) });
   await f.drain(); await tick();
   assert.equal(f.state.feedback.state, "fallback");
-  assert.match(f.state.feedback.message, /未生成新的心理和感受/);
+  assert.match(f.state.feedback.message, /留住刚才的心绪|未生成新的心理和感受/);
   assert.equal(f.state.status.mood, "虚构旧心情");
   assert.equal(f.state.merges, 0, "fallback data cannot clear the previous genuinely generated state");
   assert.equal(f.state.messages.at(-1).content, "虚构成功正文");

@@ -165,5 +165,5 @@ test("chat and settings integration retain fallbacks, custom stickers, and chat-
   assert.doesNotMatch(app, /renderSettings\(\)[\s\S]{0,500}<ChatBackground/);
   assert.match(app, /settingsCategory === "appearance"[\s\S]*?<MediaSettings/);
   assert.match(mediaSettings, /头像、背景与表情包/);
-  assert.match(background, /if \(!media\.url\) return null/, "背景失败不得阻塞聊天内容");
+  assert.match(background, /const visible = Boolean\(media\.url\);[\s\S]*if \(!visible\) return null/, "背景失败不得阻塞聊天内容");
 });

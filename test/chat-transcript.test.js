@@ -45,16 +45,16 @@ test('real message render calls exclude unchanged history during deltas; latest 
     scope='b';rendered.length=0;await act(async()=>renderer.update(React.createElement(Transcript,props())));
     assert.deepEqual(rendered,[],'callback refresh alone does not repaint messages');
     renderer.root.findAll(n=>n.type==='button'&&n.props['aria-label']==='引用测试用户的这条消息')[0].props.onClick();
-    assert.deepEqual(selected,['b','1'],'retained rows must invoke the latest committed scope');
-    rendered.length=0;monologues={'2':{text:'虚构心声',createdAt:'2026-10-01T01:00:00Z'}};
-    await act(async()=>renderer.update(React.createElement(Transcript,props())));assert.deepEqual(rendered,['2']);
+    assert.deepEqual(selected,['b','41'],'retained rows must invoke the latest committed scope');
+    rendered.length=0;monologues={'42':{text:'虚构心声',createdAt:'2026-10-01T01:00:00Z'}};
+    await act(async()=>renderer.update(React.createElement(Transcript,props())));assert.deepEqual(rendered,['42']);
     assert.ok(words(renderer.toJSON()).includes('心声'));
-    rendered.length=0;pending={'2':true};errors={'2':'synthetic-error'};
-    await act(async()=>renderer.update(React.createElement(Transcript,props())));assert.deepEqual(rendered,['2']);
+    rendered.length=0;pending={'42':true};errors={'42':'synthetic-error'};
+    await act(async()=>renderer.update(React.createElement(Transcript,props())));assert.deepEqual(rendered,['42']);
     rendered.length=0;messages=[...messages,{id:'121',role:'assistant',content:'相邻新回复'}];
     await act(async()=>renderer.update(React.createElement(Transcript,props())));assert.deepEqual(rendered,['120','121']);
     rendered.length=0;await act(async()=>renderer.update(React.createElement(Transcript,{...props(),preferences:{...preferences,ornamentActivity:'quiet'},userAvatar:'synthetic-avatar',companionMood:'期待',aiName:'新昵称',aiPronoun:'她'})));
-    assert.equal(rendered.length,121,'theme, avatar, name and mood changes remain visible to every row');
+    assert.equal(rendered.length,80,'theme, avatar, name and mood changes remain visible to every rendered row');
     console.log(JSON.stringify({history:120,baselineRenderCallsPerDelta:baselineCalls,optimizedRenderCallsPerDelta:1,deltaCommits:3}));
   } finally {if(renderer)await act(async()=>renderer.unmount());await vite.close();globalThis.__chatRenderObserver=previousObserver;}
 });

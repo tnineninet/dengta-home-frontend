@@ -51,7 +51,7 @@ after(async () => { await vite.close(); Object.assign(globalThis, originals); de
 for (const next of [{ account: "fictional-b", companion: "fictional-companion-b" }, { account: "fictional-a", companion: "fictional-other-companion" }]) {
   test(`deferred old image decode cannot upload into ${next.account}/${next.companion}`, async () => {
     await mount(); bitmapWait = deferred(); let pending;
-    await act(async () => { pending = tree.root.findByType("input").props.onChange(uploadEvent()); });
+    await act(async () => { pending = tree.root.findByProps({ type: "file" }).props.onChange(uploadEvent()); });
     await switchScope(next);
     await act(async () => { bitmapWait.resolve({ width: 8, height: 8, close() {} }); await pending; });
     assert.equal(requests.filter(call => call.method === "POST").length, 0); assert.deepEqual(notices, []);
@@ -92,16 +92,16 @@ test("same-tick idea clicks share the synchronous lock; successful refresh stays
   const click = button("想一张涂鸦").props.onClick;
   await act(async () => { first = click(); second = click(); });
   assert.equal(requests.filter(call => call.method === "POST").length, 1);
-  assert.equal(button("正在想…").props.disabled, true);
+  assert.equal(button("正在构思…").props.disabled, true);
   await act(async () => { postWait.resolve(response({ created: true })); await Promise.all([first, second]); });
-  assert.deepEqual(notices, ["虚构伙伴已经留下构思，图片还没有生成。"]);
+  assert.deepEqual(notices, ["虚构伙伴已经完成专业画面构思，图片还没有生成；可点开提示词检视或微调。"]);
   assert.ok(requests.every(call => call.account === "fictional-a" && call.companion === "fictional-companion-a"));
   assert.equal(button("想一张涂鸦").props.disabled, false);
 });
 
 test("manual upload still prepares fictional bytes and stores only one image without a model call", async () => {
   await mount(); let first, second;
-  const change = tree.root.findByType("input").props.onChange;
+  const change = tree.root.findByProps({ type: "file" }).props.onChange;
   await act(async () => { first = change(uploadEvent()); second = change(uploadEvent()); await Promise.all([first, second]); });
   const writes = requests.filter(call => call.method === "POST");
   assert.equal(writes.length, 1); assert.equal(writes[0].path, "/api/v2/creative/artworks/upload");

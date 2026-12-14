@@ -48,9 +48,9 @@ test("actual App retry draft removes failure and old supplement metadata without
   assert.ok(start >= 0 && end > start);
   const [draft] = new Function(
     "next", "localAssistantId", "sessionId", "appendThinkingStatus",
-    "beginVisibleMonologueStream", "restartStreamedAssistantMessage",
+    "beginVisibleMonologueStream", "restartStreamedAssistantMessage", "livePerceptionEvidenceForTurn",
     `${source.slice(start, end)}return next;`,
-  )([previous], localAssistantId, sessionId, appendThinkingStatus, beginVisibleMonologueStream, restartStreamedAssistantMessage);
+  )([previous], localAssistantId, sessionId, appendThinkingStatus, beginVisibleMonologueStream, restartStreamedAssistantMessage, []);
   for (const key of Object.keys(failureFields)) assert.equal(Object.hasOwn(draft, key), false, key);
   assert.equal(draft.isStreaming, true);
   assert.equal(draft.content, "");

@@ -25,14 +25,18 @@ import {
   updateChatClientMessage,
 } from "../src/chat-idempotency.js";
 import { publicChatErrorMessage, temporaryReplyOnFailure } from "../src/chat-errors.js";
+import { extractLockConflictHint } from "../src/agent-governance-api.js";
 import { settingsSaveScope } from "../src/settings-save-scope.js";
 
-const source = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
+const source = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+const bufferStart = source.indexOf("      let pendingStreamText =");
 const streamStart = source.indexOf("await streamChat(");
+const bufferEnd = source.lastIndexOf("      try {", streamStart);
 const callbackStart = source.indexOf("        (event) => {", streamStart);
 const callbackEnd = source.indexOf("\n        { signal: request.controller.signal },", callbackStart);
-assert.ok(streamStart >= 0 && callbackStart > streamStart && callbackEnd > callbackStart,
+assert.ok(bufferStart >= 0 && bufferEnd > bufferStart && streamStart >= 0 && callbackStart > streamStart && callbackEnd > callbackStart,
   "extract the actual App stream callback instead of reproducing its reducer");
+const bufferPrelude = source.slice(bufferStart, bufferEnd);
 const callbackSource = source.slice(callbackStart, callbackEnd).trim().replace(/,$/, "");
 const sessionId = "11111111-1111-4111-8111-111111111111";
 const savedMessageId = "019c0000-0000-7000-8000-000000000001";
@@ -77,7 +81,8 @@ function harness() {
     pendingChatClientMessageRef: { current: null },
     userMessageCommitted: true, completedUserMessageId: savedUserId,
     completedAssistantMessageId: "", generationInProgress: false, streamFailed: false,
-    voiceAutoSpeakEnabled: true, messageReferenceAtRequest: null,
+    voiceAutoSpeakEnabled: true, messageReferenceAtRequest: null, liveHooks: null,
+    extractLockConflictHint, setGovernanceLockHint: () => {},
     appendPublicProviderSummary, appendThinkingStatus, reduceVisibleMonologueEvent,
     mergeStreamedAssistantMessage, VISIBLE_MONOLOGUE_SOURCE,
     publicChatErrorMessage, temporaryReplyOnFailure, isChatGenerationInProgress,
@@ -90,7 +95,7 @@ function harness() {
     setRecentAssistantMessageId: () => {}, refreshCompanionStatusAfterReply: () => {},
     playAssistantReply(...args) { played.push(args); },
   };
-  const emit = new Function("env", `with (env) { return (${callbackSource}); }`)(env);
+  const emit = new Function("env", `with (env) { ${bufferPrelude}\n return (${callbackSource}); }`)(env);
   return { env, emit, played, receipts, writes, get message() { return messages[0]; },
     get messages() { return messages; }, switchOwner(changes) { owner = { ...owner, ...changes }; } };
 }
