@@ -180,6 +180,9 @@ export function createVoiceLevelMonitor(
   if (stream && typeof AudioContextImpl === "function") {
     try {
       audioContext = new AudioContextImpl();
+      if (audioContext.state === "suspended") {
+        void audioContext.resume?.().catch(() => {});
+      }
       sourceNode = audioContext.createMediaStreamSource(stream);
       analyser = audioContext.createAnalyser();
       analyser.fftSize = 512;
@@ -187,6 +190,11 @@ export function createVoiceLevelMonitor(
       const buffer = new Uint8Array(analyser.fftSize);
       const sample = () => {
         if (stopped || !analyser) return;
+        if (audioContext?.state === "suspended") {
+          void audioContext.resume?.().catch(() => {});
+          onLevel?.(0, 0, { running: false });
+          return;
+        }
         analyser.getByteTimeDomainData(buffer);
         let sumSquares = 0;
         for (let i = 0; i < buffer.length; i += 1) {
@@ -197,7 +205,7 @@ export function createVoiceLevelMonitor(
         sampleCount += 1;
         if (rms > peakRms) peakRms = rms;
         const normalized = Math.min(1, rms * 8);
-        onLevel?.(normalized, rms);
+        onLevel?.(normalized, rms, { running: true });
       };
       sample();
       timer = globalThis.setInterval(sample, Math.max(60, Number(intervalMs) || 120));
@@ -242,6 +250,116 @@ export function createVoiceLevelMonitor(
         isSilent: sampleCount >= 3 && peakRms < silenceThreshold,
       };
     },
+  };
+}
+
+/**
+ * Adaptive Voice Activity Detector (VAD) + voice barge-in detector for continuous
+ * hands-free Live calls. Tracks ambient noise floor so speech onset and end-of-turn
+ * fire reliably across quiet rooms and noisy laptops/phones without manual buttons.
+ */
+export function createAdaptiveVadTracker({
+  pauseMs = 1200,
+  minUtteranceMs = 350,
+  speechMinRms = 0.011,
+  continueMinRms = 0.0075,
+  bargeInMinRms = 0.036,
+  onsetFrames = 2,
+  bargeInFrames = 3,
+} = {}) {
+  let noiseFloor = 0.004;
+  let speaking = false;
+  let onsetStreak = 0;
+  let bargeInStreak = 0;
+  let speechStartedAt = 0;
+  let lastVoiceAt = 0;
+
+  function clampFloor(value) {
+    return Math.min(0.025, Math.max(0.002, value));
+  }
+
+  function resetTurn() {
+    speaking = false;
+    onsetStreak = 0;
+    bargeInStreak = 0;
+    speechStartedAt = 0;
+    lastVoiceAt = 0;
+  }
+
+  function feed(rmsValue, { now = Date.now(), mode = "listening", pauseMs: overridePauseMs } = {}) {
+    const rms = Math.max(0, Number(rmsValue) || 0);
+    const effectivePauseMs = Math.max(500, Number(overridePauseMs) || pauseMs);
+
+    if (mode === "speaking") {
+      const bargeThreshold = Math.max(bargeInMinRms, noiseFloor * 4.2);
+      if (rms >= bargeThreshold) {
+        bargeInStreak += 1;
+        if (bargeInStreak >= bargeInFrames) {
+          resetTurn();
+          return { event: "barge_in", speaking: true, noiseFloor };
+        }
+      } else {
+        bargeInStreak = 0;
+      }
+      return { event: "idle", speaking: false, noiseFloor };
+    }
+
+    bargeInStreak = 0;
+    if (mode !== "listening") {
+      return { event: "idle", speaking: false, noiseFloor };
+    }
+
+    const onsetThreshold = Math.max(speechMinRms, noiseFloor * 2.4);
+    const continueThreshold = Math.max(continueMinRms, noiseFloor * 1.65);
+
+    if (!speaking) {
+      if (rms >= onsetThreshold) {
+        onsetStreak += 1;
+        if (onsetStreak >= onsetFrames) {
+          speaking = true;
+          speechStartedAt = now;
+          lastVoiceAt = now;
+          return { event: "speech_start", speaking: true, noiseFloor };
+        }
+        return { event: "onset_candidate", speaking: false, noiseFloor };
+      }
+      onsetStreak = 0;
+      noiseFloor = clampFloor(noiseFloor * 0.94 + rms * 0.06);
+      return { event: "silence", speaking: false, noiseFloor };
+    }
+
+    if (rms >= continueThreshold) {
+      lastVoiceAt = now;
+      return { event: "speaking", speaking: true, silenceMs: 0, noiseFloor };
+    }
+
+    const silenceMs = Math.max(0, now - lastVoiceAt);
+    const utteranceMs = Math.max(0, now - speechStartedAt);
+    if (silenceMs >= effectivePauseMs && utteranceMs >= minUtteranceMs) {
+      resetTurn();
+      return {
+        event: "utterance_end",
+        speaking: false,
+        silenceMs,
+        utteranceMs,
+        noiseFloor,
+      };
+    }
+
+    return {
+      event: "pausing",
+      speaking: true,
+      silenceMs,
+      remainingMs: Math.max(0, effectivePauseMs - silenceMs),
+      noiseFloor,
+    };
+  }
+
+  return {
+    feed,
+    resetTurn,
+    isSpeaking: () => speaking,
+    getNoiseFloor: () => noiseFloor,
   };
 }
 

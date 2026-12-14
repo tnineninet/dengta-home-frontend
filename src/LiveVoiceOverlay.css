@@ -1,7 +1,7 @@
 .live-voice-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: 3200;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -40,6 +40,12 @@
   font-size: 15px;
 }
 
+.live-voice-title strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .live-voice-dot {
   width: 10px;
   height: 10px;
@@ -52,12 +58,52 @@
   background: #e16552;
 }
 
+.live-voice-dot.is-connecting,
+.live-voice-dot.is-transcribing,
 .live-voice-dot.is-thinking {
   background: #d89b3c;
 }
 
 .live-voice-dot.is-speaking {
   background: #3d9a6d;
+}
+
+.live-voice-preview-banner {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgba(216, 155, 60, 0.14);
+  border: 1px solid rgba(216, 155, 60, 0.34);
+  color: #6b4c18;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.live-voice-steps {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #7c6972;
+}
+
+.live-voice-steps span:not(.live-voice-step-arrow) {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(128, 92, 108, 0.08);
+  transition: background 180ms ease, color 180ms ease;
+}
+
+.live-voice-steps span.is-active {
+  background: rgba(198, 92, 82, 0.16);
+  color: #8f352d;
+  font-weight: 700;
+}
+
+.live-voice-step-arrow {
+  opacity: 0.55;
 }
 
 .live-voice-mode-badge {
@@ -96,17 +142,24 @@
 
 .live-voice-controls {
   display: grid;
-  gap: 10px;
-  padding: 12px 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding: 10px 12px;
+  max-height: 220px;
+  overflow-y: auto;
   border-radius: 16px;
   background: rgba(128, 92, 108, 0.06);
   border: 1px solid var(--border, rgba(96, 75, 84, 0.12));
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .live-voice-controls label {
   display: grid;
-  gap: 6px;
+  gap: 4px;
+}
+
+.live-voice-controls .live-voice-checkbox {
+  grid-column: 1 / -1;
 }
 
 .live-voice-controls select,
@@ -139,8 +192,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  padding: 18px 8px 10px;
+  gap: 12px;
+  padding: 24px 8px 8px;
 }
 
 .live-voice-orb {
@@ -159,6 +212,13 @@
   transition: transform 140ms ease, background 220ms ease;
 }
 
+.live-voice-orb.is-user-speaking {
+  background: radial-gradient(circle at 32% 30%, #ff937b, #d84339 72%);
+  box-shadow: 0 18px 44px rgba(216, 67, 57, 0.45);
+}
+
+.live-voice-orb.is-connecting,
+.live-voice-orb.is-transcribing,
 .live-voice-orb.is-thinking {
   background: radial-gradient(circle at 32% 30%, #f0c371, #c6862e 72%);
   box-shadow: 0 14px 36px rgba(198, 134, 46, 0.34);
@@ -169,6 +229,7 @@
   box-shadow: 0 14px 36px rgba(46, 137, 95, 0.34);
 }
 
+.live-voice-orb.is-muted,
 .live-voice-orb.is-idle,
 .live-voice-orb.is-error {
   background: radial-gradient(circle at 32% 30%, #b7a2ab, #7b6670 72%);
@@ -279,6 +340,23 @@
   padding-top: 4px;
 }
 
+.live-voice-footer.live-voice-footer-call {
+  position: sticky;
+  bottom: -18px;
+  z-index: 2;
+  margin: 0 -20px -18px;
+  padding: 10px 20px 16px;
+  background: linear-gradient(180deg, rgba(255, 250, 247, 0.82), #fffaf7 36%);
+  border-top: 1px solid rgba(96, 75, 84, 0.08);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.live-voice-action-btn.is-muted {
+  background: rgba(123, 102, 112, 0.14);
+  border-color: rgba(123, 102, 112, 0.36);
+}
+
 .live-voice-action-btn {
   min-height: 44px;
   padding: 8px 10px;
@@ -320,10 +398,32 @@
     padding: 14px;
     border-radius: 20px;
   }
+  .live-voice-title {
+    font-size: 14px;
+    gap: 6px;
+  }
+  .live-voice-controls {
+    grid-template-columns: 1fr;
+    max-height: 200px;
+  }
+  .live-voice-steps {
+    flex-wrap: nowrap;
+    gap: 4px;
+    font-size: 11px;
+  }
+  .live-voice-steps span:not(.live-voice-step-arrow) {
+    padding: 3px 7px;
+    white-space: nowrap;
+  }
   .live-voice-footer {
     grid-template-columns: 1fr 1fr;
   }
-  .live-voice-footer .live-voice-action-btn:first-child {
+  .live-voice-footer.live-voice-footer-call {
+    bottom: -14px;
+    margin: 0 -14px -14px;
+    padding: 10px 14px 14px;
+  }
+  .live-voice-footer:not(.live-voice-footer-call) .live-voice-action-btn:first-child {
     grid-column: 1 / -1;
   }
 }

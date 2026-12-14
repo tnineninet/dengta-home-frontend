@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
 import { Mic, MicOff, PhoneOff, SlidersHorizontal, Volume2, X } from "lucide-react";
+import { requestNativeMediaPermissions } from "./live-perception";
 import {
   DEFAULT_LIVE_VOICE_SETTINGS,
   LIVE_NEURAL_VOICES,
@@ -7,6 +9,9 @@ import {
   clampLiveSpeed,
   createLiveSpeechQueue,
   createSentenceStreamSplitter,
+  requestLiveTranscribeAudio,
+  unlockLiveAudioOutput,
+  warmLiveVoiceSession,
 } from "./live-voice-queue";
 import {
   VOICE_MAX_DURATION_MS,
@@ -14,6 +19,7 @@ import {
   buildVoiceCaptureConstraints,
   buildVoiceRecorderOptions,
   cleanDictatedText,
+  createAdaptiveVadTracker,
   createVoiceLevelMonitor,
   formatVoiceLevelMeter,
   selectRecorderMimeType,
@@ -27,11 +33,14 @@ function getSpeechRecCtor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 }
 
-const LIVE_STORAGE_KEY = "dengta_live_voice_settings_v1";
+const LIVE_STORAGE_KEY = "dengta_live_voice_settings_v2";
+const SILENCE_ROTATE_MS = 12_000;
 
 function loadLiveSettings() {
   try {
-    const raw = window.localStorage.getItem(LIVE_STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(LIVE_STORAGE_KEY) ||
+      window.localStorage.getItem("dengta_live_voice_settings_v1");
     if (!raw) return { ...DEFAULT_LIVE_VOICE_SETTINGS };
     const parsed = JSON.parse(raw);
     return {
@@ -39,6 +48,7 @@ function loadLiveSettings() {
       speed: clampLiveSpeed(parsed?.speed),
       pauseMs: clampLivePauseMs(parsed?.pauseMs),
       autoContinue: parsed?.autoContinue !== false,
+      voiceBargeIn: parsed?.voiceBargeIn !== false,
     };
   } catch {
     return { ...DEFAULT_LIVE_VOICE_SETTINGS };
@@ -54,37 +64,57 @@ export default function LiveVoiceOverlay({
   onSendCloudAudioTurn,
   onAbortGeneration,
 }) {
-  const [phase, setPhase] = useState("idle"); // idle | listening | thinking | speaking | error
+  // phase: connecting | listening | transcribing | thinking | speaking | muted | error
+  const [phase, setPhase] = useState("connecting");
+  const [userSpeaking, setUserSpeaking] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [liveSettings, setLiveSettings] = useState(loadLiveSettings);
   const [showControls, setShowControls] = useState(false);
-  const [captureMode, setCaptureMode] = useState(() =>
-    getSpeechRecCtor() ? "realtime" : "cloud_vad",
-  );
+  // Default to continuous_cloud (works reliably in China, Android APK, Chrome, Edge, Safari
+  // with zero Google Speech API hang). Optional browser_fast engine stays in settings drawer.
+  const [captureEngine, setCaptureEngine] = useState("continuous_cloud");
   const [userCaption, setUserCaption] = useState("");
   const [aiCaption, setAiCaption] = useState("");
-  const [statusHint, setStatusHint] = useState("点击声波球开始 Live 语音对话");
+  const [statusHint, setStatusHint] = useState("正在接通连续语音通话…");
   const [micLevel, setMicLevel] = useState(0);
   const [mcpReceipts, setMcpReceipts] = useState([]);
   const [errorText, setErrorText] = useState("");
 
   const openRef = useRef(open);
   const phaseRef = useRef(phase);
+  const mutedRef = useRef(muted);
   const settingsRef = useRef(liveSettings);
-  const captureModeRef = useRef(captureMode);
-  const speechRecRef = useRef(null);
-  const silenceTimerRef = useRef(null);
-  const recorderRef = useRef(null);
+  const engineRef = useRef(captureEngine);
+
+  // Persistent full-call audio capture resources (stay open until hang-up)
   const streamRef = useRef(null);
   const levelMonitorRef = useRef(null);
+  const vadRef = useRef(null);
+  const recorderRef = useRef(null);
   const chunksRef = useRef([]);
-  const vadHadSpeechRef = useRef(false);
-  const vadLastVoiceAtRef = useRef(0);
-  const vadStartedAtRef = useRef(0);
-  const vadMaxTimerRef = useRef(null);
+  const segmentStartedAtRef = useRef(0);
+  const speechDetectedRef = useRef(false);
+  const segmentMaxTimerRef = useRef(null);
+  const segmentRotatingRef = useRef(false);
+  const finalizingUtteranceRef = useRef(false);
+
+  // Optional browser speech recognition engine
+  const speechRecRef = useRef(null);
+  const browserSilenceTimerRef = useRef(null);
+
+  // Turn lifecycle & TTS pipeline
   const turnIdRef = useRef(0);
+  const transcribeAbortRef = useRef(null);
   const splitterRef = useRef(createSentenceStreamSplitter());
   const queueRef = useRef(null);
-  const startListeningRef = useRef(null);
+  const previewTimersRef = useRef([]);
+
+  // Stable action refs for callbacks invoked from timers/listeners
+  const armContinuousSegmentRef = useRef(null);
+  const dispatchCapturedUtteranceRef = useRef(null);
+  const interruptAndResumeRef = useRef(null);
+  const startCallSessionRef = useRef(null);
+  const startBrowserFastListeningRef = useRef(null);
 
   useEffect(() => {
     openRef.current = open;
@@ -93,6 +123,10 @@ export default function LiveVoiceOverlay({
   useEffect(() => {
     phaseRef.current = phase;
   }, [phase]);
+
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
 
   useEffect(() => {
     settingsRef.current = liveSettings;
@@ -104,22 +138,32 @@ export default function LiveVoiceOverlay({
   }, [liveSettings]);
 
   useEffect(() => {
-    captureModeRef.current = captureMode;
-  }, [captureMode]);
+    engineRef.current = captureEngine;
+  }, [captureEngine]);
 
-  const clearTimers = useCallback(() => {
-    if (silenceTimerRef.current) {
-      window.clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = null;
+  const clearPreviewTimers = useCallback(() => {
+    for (const id of previewTimersRef.current) {
+      window.clearTimeout(id);
     }
-    if (vadMaxTimerRef.current) {
-      window.clearTimeout(vadMaxTimerRef.current);
-      vadMaxTimerRef.current = null;
+    previewTimersRef.current = [];
+  }, []);
+
+  const clearSegmentTimer = useCallback(() => {
+    if (segmentMaxTimerRef.current) {
+      window.clearTimeout(segmentMaxTimerRef.current);
+      segmentMaxTimerRef.current = null;
+    }
+    if (browserSilenceTimerRef.current) {
+      window.clearTimeout(browserSilenceTimerRef.current);
+      browserSilenceTimerRef.current = null;
     }
   }, []);
 
-  const stopCapture = useCallback(() => {
-    clearTimers();
+  const stopBrowserSpeechRec = useCallback(() => {
+    if (browserSilenceTimerRef.current) {
+      window.clearTimeout(browserSilenceTimerRef.current);
+      browserSilenceTimerRef.current = null;
+    }
     const rec = speechRecRef.current;
     speechRecRef.current = null;
     if (rec) {
@@ -132,22 +176,91 @@ export default function LiveVoiceOverlay({
         // Ignore stopped recognition.
       }
     }
-    levelMonitorRef.current?.stop?.();
-    levelMonitorRef.current = null;
-    const mediaRec = recorderRef.current;
+  }, []);
+
+  const stopRecorderSegmentOnly = useCallback(async ({ collect = false } = {}) => {
+    if (segmentMaxTimerRef.current) {
+      window.clearTimeout(segmentMaxTimerRef.current);
+      segmentMaxTimerRef.current = null;
+    }
+    const rec = recorderRef.current;
     recorderRef.current = null;
-    if (mediaRec && mediaRec.state !== "inactive") {
+    const durationMs = Math.max(0, Date.now() - segmentStartedAtRef.current);
+    const hadSpeech = speechDetectedRef.current;
+    speechDetectedRef.current = false;
+    setUserSpeaking(false);
+
+    if (!rec) {
+      chunksRef.current = [];
+      return { blob: null, durationMs: 0, hadSpeech: false };
+    }
+
+    const mimeType = rec.mimeType || chunksRef.current[0]?.type || "audio/webm";
+    try {
+      if (rec.state !== "inactive") {
+        await new Promise((resolve) => {
+          const fallbackTimer = window.setTimeout(resolve, 600);
+          rec.addEventListener(
+            "stop",
+            () => {
+              window.clearTimeout(fallbackTimer);
+              resolve();
+            },
+            { once: true },
+          );
+          try {
+            rec.requestData?.();
+          } catch {
+            // Ignore unsupported requestData.
+          }
+          rec.stop();
+        });
+      }
+    } catch {
+      // Ignore stop errors.
+    }
+
+    const capturedChunks = chunksRef.current;
+    chunksRef.current = [];
+    if (!collect || capturedChunks.length === 0) {
+      return { blob: null, durationMs, hadSpeech };
+    }
+    return {
+      blob: new Blob(capturedChunks, { type: mimeType }),
+      durationMs,
+      hadSpeech,
+    };
+  }, []);
+
+  const teardownAllMedia = useCallback(() => {
+    clearPreviewTimers();
+    clearSegmentTimer();
+    stopBrowserSpeechRec();
+    try {
+      transcribeAbortRef.current?.abort?.();
+    } catch {
+      // Ignore abort errors.
+    }
+    transcribeAbortRef.current = null;
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    if (rec && rec.state !== "inactive") {
       try {
-        mediaRec.stop();
+        rec.stop();
       } catch {
-        // Ignore stopped MediaRecorder.
+        // Ignore stop errors.
       }
     }
+    chunksRef.current = [];
+    speechDetectedRef.current = false;
+    levelMonitorRef.current?.stop?.();
+    levelMonitorRef.current = null;
+    vadRef.current = null;
     streamRef.current?.getTracks?.().forEach((track) => track.stop());
     streamRef.current = null;
-    chunksRef.current = [];
     setMicLevel(0);
-  }, [clearTimers]);
+    setUserSpeaking(false);
+  }, [clearPreviewTimers, clearSegmentTimer, stopBrowserSpeechRec]);
 
   const ensureSpeechQueue = useCallback(() => {
     if (!queueRef.current) {
@@ -155,51 +268,35 @@ export default function LiveVoiceOverlay({
         getVoice: () => settingsRef.current.voice,
         getSpeed: () => settingsRef.current.speed,
         onSpeakingSentence(sentence) {
+          if (!openRef.current) return;
           setPhase("speaking");
-          setStatusHint("AI 正在边生成边播报 · 点击声波球随时打断");
+          setStatusHint(
+            settingsRef.current.voiceBargeIn
+              ? `${aiName} 正在说话…（可直接开口打断）`
+              : `${aiName} 正在说话…（轻点声波球可打断）`,
+          );
           setAiCaption((prev) => (prev ? `${prev} ${sentence}` : sentence));
         },
         onSpeakingChange(active) {
-          if (active) {
+          if (active && openRef.current) {
             setPhase("speaking");
           }
         },
         onError(err) {
-          setErrorText(err?.message || "语音播报暂时受限，可查看字幕继续对话。");
+          if (!openRef.current) return;
+          setErrorText(err?.message || "语音播报暂时受限，文字字幕仍可查看。");
         },
       });
     }
     return queueRef.current;
-  }, []);
-
-  const interruptAll = useCallback(
-    ({ resumeListening = false } = {}) => {
-      turnIdRef.current += 1;
-      stopCapture();
-      queueRef.current?.interrupt?.();
-      splitterRef.current.reset();
-      onAbortGeneration?.();
-      setErrorText("");
-      if (resumeListening && openRef.current) {
-        window.setTimeout(() => {
-          if (openRef.current) startListeningRef.current?.();
-        }, 120);
-      } else {
-        setPhase("idle");
-        setStatusHint("已打断 · 点击声波球继续说话");
-      }
-    },
-    [onAbortGeneration, stopCapture],
-  );
+  }, [aiName]);
 
   const runLiveTextTurn = useCallback(
     async (spokenText) => {
       const cleaned = cleanDictatedText(spokenText);
       if (!cleaned) {
-        if (openRef.current && settingsRef.current.autoContinue) {
-          startListeningRef.current?.();
-        } else {
-          setPhase("idle");
+        if (openRef.current && !mutedRef.current) {
+          armContinuousSegmentRef.current?.();
         }
         return;
       }
@@ -211,26 +308,13 @@ export default function LiveVoiceOverlay({
       setAiCaption("");
       setMcpReceipts([]);
       setErrorText("");
-      setStatusHint("正在理解并思考（支持 Kiwi 记忆与 MCP 工具）…");
+      setStatusHint(`听懂了，${aiName} 正在组织回复（第一句生成即刻开口）…`);
 
       const queue = ensureSpeechQueue();
       queue.resetForNewTurn();
       splitterRef.current.reset();
 
-      if (visualPreview) {
-        const previewReply =
-          "我听见啦！Live 语音通话模式已开启，第一句话生成完就会立刻开口回应你。";
-        for (const piece of splitterRef.current.pushDelta(previewReply)) {
-          queue.enqueue(piece);
-        }
-        for (const tail of splitterRef.current.flush()) {
-          queue.enqueue(tail);
-        }
-        setAiCaption(previewReply);
-        setPhase("idle");
-        setStatusHint("预览模式 · 登录后可进行真实语音对话与发声");
-        return;
-      }
+      let turnErrored = false;
 
       try {
         await onSendLiveTurn?.(cleaned, {
@@ -258,201 +342,155 @@ export default function LiveVoiceOverlay({
           },
           onError(message) {
             if (turnIdRef.current !== myTurn) return;
+            turnErrored = true;
             queue.interrupt();
-            setErrorText(message || "本轮回复未能完成，点击声波球可重试。");
+            setErrorText(message || "本轮回复未能完成，请直接再说一次或检查网络。");
             setPhase("error");
-            setStatusHint("回复中断 · 点击声波球重新说话");
+            setStatusHint("本轮回复受阻 · 轻点声波球继续通话");
           },
         });
 
+        if (turnIdRef.current !== myTurn || !openRef.current || turnErrored) return;
         queue.markStreamComplete();
         await queue.waitUntilDrained();
         if (turnIdRef.current !== myTurn || !openRef.current) return;
+
+        if (mutedRef.current) {
+          setPhase("muted");
+          setStatusHint("麦克风已静音 · 取消静音后直接继续说");
+          return;
+        }
         if (settingsRef.current.autoContinue) {
           playWakeChime();
-          startListeningRef.current?.();
+          armContinuousSegmentRef.current?.({ afterReply: true });
         } else {
-          setPhase("idle");
-          setStatusHint("回复完毕 · 点击声波球说下一句");
+          setPhase("listening");
+          setStatusHint("回复完毕 · 直接开口或轻点声波球继续");
+          armContinuousSegmentRef.current?.({ afterReply: true });
         }
       } catch (err) {
         if (turnIdRef.current !== myTurn || !openRef.current) return;
         queue.interrupt();
-        setErrorText(err?.message || "语音对话发送失败，请重试。");
+        setErrorText(err?.message || "语音对话发送失败，请稍后重试。");
         setPhase("error");
-        setStatusHint("发送失败 · 点击声波球重试");
+        setStatusHint("连接中断 · 轻点声波球重新接通");
       }
     },
-    [ensureSpeechQueue, onSendLiveTurn, visualPreview],
+    [aiName, ensureSpeechQueue, onSendLiveTurn],
   );
 
-  const finishCloudVadAndSend = useCallback(async () => {
-    const mediaRec = recorderRef.current;
-    if (!mediaRec) return;
-    recorderRef.current = null;
-    clearTimers();
-    const durationMs = Math.max(0, Date.now() - vadStartedAtRef.current);
-    const levelSummary = levelMonitorRef.current?.stop?.() || null;
-    levelMonitorRef.current = null;
-    setMicLevel(0);
-
+  const dispatchCapturedUtterance = useCallback(async () => {
+    if (finalizingUtteranceRef.current) return;
+    finalizingUtteranceRef.current = true;
     try {
-      await new Promise((resolve) => {
-        if (mediaRec.state === "inactive") {
-          resolve();
-          return;
+      const { blob, durationMs } = await stopRecorderSegmentOnly({ collect: true });
+      if (!openRef.current) return;
+      if (!blob || blob.size < 400 || durationMs < 300) {
+        if (!mutedRef.current) {
+          armContinuousSegmentRef.current?.();
         }
-        mediaRec.addEventListener("stop", resolve, { once: true });
-        mediaRec.stop();
-      });
-    } catch {
-      // Ignore stop error.
-    }
-
-    streamRef.current?.getTracks?.().forEach((track) => track.stop());
-    streamRef.current = null;
-
-    const chunks = chunksRef.current;
-    chunksRef.current = [];
-    if (durationMs < 400 || levelSummary?.isSilent || chunks.length === 0) {
-      setPhase("idle");
-      setStatusHint("没有听清人声 · 点击声波球再试一次");
-      return;
-    }
-
-    const mimeType = mediaRec.mimeType || chunks[0]?.type || "audio/webm";
-    const blob = new Blob(chunks, { type: mimeType });
-    const myTurn = turnIdRef.current + 1;
-    turnIdRef.current = myTurn;
-    setPhase("thinking");
-    setAiCaption("");
-    setMcpReceipts([]);
-    setErrorText("");
-    setStatusHint("云端识别并思考中…");
-
-    const queue = ensureSpeechQueue();
-    queue.resetForNewTurn();
-    splitterRef.current.reset();
-
-    try {
-      const result = await onSendCloudAudioTurn?.(blob, durationMs);
-      if (turnIdRef.current !== myTurn || !openRef.current) return;
-      if (result?.transcript) setUserCaption(result.transcript);
-      if (Array.isArray(result?.mcp_actions) && result.mcp_actions.length > 0) {
-        setMcpReceipts(result.mcp_actions);
-      }
-      const reply = String(result?.reply || "").trim();
-      if (reply) {
-        setAiCaption(reply);
-        for (const piece of splitterRef.current.pushDelta(reply)) {
-          queue.enqueue(piece);
-        }
-        for (const tail of splitterRef.current.flush()) {
-          queue.enqueue(tail);
-        }
-      }
-      queue.markStreamComplete();
-      await queue.waitUntilDrained();
-      if (turnIdRef.current !== myTurn || !openRef.current) return;
-      if (settingsRef.current.autoContinue) {
-        playWakeChime();
-        startListeningRef.current?.();
-      } else {
-        setPhase("idle");
-        setStatusHint("回复完毕 · 点击声波球说下一句");
-      }
-    } catch (err) {
-      if (turnIdRef.current !== myTurn || !openRef.current) return;
-      setErrorText(err?.message || "云端语音轮次失败，请重试。");
-      setPhase("error");
-      setStatusHint("识别失败 · 点击声波球重试");
-    }
-  }, [clearTimers, ensureSpeechQueue, onSendCloudAudioTurn]);
-
-  const startCloudVadListening = useCallback(async () => {
-    stopCapture();
-    if (visualPreview) {
-      setPhase("listening");
-      setStatusHint("预览模式 · 模拟 Live 聆听状态（登录后启用真实麦克风）");
-      return;
-    }
-    if (!voiceRecordingSupported()) {
-      setErrorText("当前浏览器不支持麦克风录音，请使用 Chrome / Edge / Safari。");
-      setPhase("error");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia(
-        buildVoiceCaptureConstraints(),
-      );
-      if (!openRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
         return;
       }
-      streamRef.current = stream;
-      chunksRef.current = [];
-      vadHadSpeechRef.current = false;
-      vadStartedAtRef.current = Date.now();
-      vadLastVoiceAtRef.current = Date.now();
 
-      const options = buildVoiceRecorderOptions(MediaRecorder);
-      let recorder;
-      try {
-        recorder = new MediaRecorder(stream, options);
-      } catch {
-        const mimeType = selectRecorderMimeType(MediaRecorder);
-        recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-      }
-      recorderRef.current = recorder;
-      recorder.addEventListener("dataavailable", (evt) => {
-        if (evt.data?.size > 0) chunksRef.current.push(evt.data);
-      });
-      recorder.start(VOICE_RECORDER_TIMESLICE_MS);
-
-      setPhase("listening");
+      const myTurn = turnIdRef.current + 1;
+      turnIdRef.current = myTurn;
+      setPhase("transcribing");
       setErrorText("");
-      setStatusHint(
-        `云端稳态聆听中 · 说完停顿 ${(settingsRef.current.pauseMs / 1000).toFixed(1)}s 自动发送`,
-      );
+      setStatusHint("正在听清你说的话…");
 
-      levelMonitorRef.current = createVoiceLevelMonitor(stream, {
-        onLevel(normalized, rms) {
-          setMicLevel(normalized);
-          const now = Date.now();
-          if (rms >= 0.015) {
-            vadHadSpeechRef.current = true;
-            vadLastVoiceAtRef.current = now;
-          } else if (
-            vadHadSpeechRef.current &&
-            now - vadLastVoiceAtRef.current >= settingsRef.current.pauseMs &&
-            now - vadStartedAtRef.current >= 600
-          ) {
-            void finishCloudVadAndSend();
+      const abortController = new AbortController();
+      transcribeAbortRef.current = abortController;
+
+      try {
+        const stt = await requestLiveTranscribeAudio(blob, {
+          signal: abortController.signal,
+        });
+        if (turnIdRef.current !== myTurn || !openRef.current) return;
+        transcribeAbortRef.current = null;
+        await runLiveTextTurn(stt.transcript);
+      } catch (sttErr) {
+        if (turnIdRef.current !== myTurn || !openRef.current) return;
+        transcribeAbortRef.current = null;
+        if (sttErr?.name === "AbortError") return;
+
+        // Ambient cough / non-speech noise: stay seamlessly in continuous call!
+        if (sttErr?.code === "VOICE_EMPTY_TRANSCRIPT" || sttErr?.status === 422) {
+          if (!mutedRef.current) {
+            armContinuousSegmentRef.current?.({
+              customHint: "刚才像环境声 · 直接继续说话就行",
+            });
           }
-        },
-      });
+          return;
+        }
 
-      vadMaxTimerRef.current = window.setTimeout(() => {
-        void finishCloudVadAndSend();
-      }, VOICE_MAX_DURATION_MS);
-    } catch (err) {
-      setErrorText(err?.message || "无法开启麦克风，请检查系统权限。");
-      setPhase("error");
-      setStatusHint("麦克风未就绪 · 点击声波球重试");
-    }
-  }, [finishCloudVadAndSend, stopCapture, visualPreview]);
+        // Seamless compatibility fallback if backend hasn't rolled out /voice/transcribe yet
+        if (sttErr?.status === 404 && typeof onSendCloudAudioTurn === "function") {
+          setPhase("thinking");
+          setStatusHint(`正在识别并由 ${aiName} 组织回复…`);
+          const queue = ensureSpeechQueue();
+          queue.resetForNewTurn();
+          splitterRef.current.reset();
+          try {
+            const result = await onSendCloudAudioTurn(blob, durationMs);
+            if (turnIdRef.current !== myTurn || !openRef.current) return;
+            if (result?.transcript) setUserCaption(result.transcript);
+            if (Array.isArray(result?.mcp_actions) && result.mcp_actions.length > 0) {
+              setMcpReceipts(result.mcp_actions);
+            }
+            const reply = String(result?.reply || "").trim();
+            if (!reply) {
+              throw new Error("未收到 AI 回复，请稍后再试。", { cause: sttErr });
+            }
+            setAiCaption(reply);
+            for (const piece of splitterRef.current.pushDelta(reply)) {
+              queue.enqueue(piece);
+            }
+            for (const tail of splitterRef.current.flush()) {
+              queue.enqueue(tail);
+            }
+            queue.markStreamComplete();
+            await queue.waitUntilDrained();
+            if (turnIdRef.current !== myTurn || !openRef.current) return;
+            if (!mutedRef.current) {
+              playWakeChime();
+              armContinuousSegmentRef.current?.({ afterReply: true });
+            }
+            return;
+          } catch (fallbackErr) {
+            if (turnIdRef.current !== myTurn || !openRef.current) return;
+            setErrorText(fallbackErr?.message || "云端语音对话暂时受限，请稍后再试。");
+            setPhase("error");
+            setStatusHint("连接受限 · 轻点声波球重试");
+            return;
+          }
+        }
 
-  const startListening = useCallback(() => {
-    stopCapture();
-    setErrorText("");
-    if (visualPreview) {
-      setPhase("listening");
-      setStatusHint("Live 预览态 · 登录后即可实时流式语音对话与分句发声");
-      return;
+        setErrorText(sttErr?.message || "语音识别暂时失败，请稍后重试。");
+        setPhase("error");
+        setStatusHint("语音识别受阻 · 轻点声波球继续通话");
+      }
+    } finally {
+      finalizingUtteranceRef.current = false;
     }
+  }, [
+    aiName,
+    ensureSpeechQueue,
+    onSendCloudAudioTurn,
+    runLiveTextTurn,
+    stopRecorderSegmentOnly,
+  ]);
+
+  useEffect(() => {
+    dispatchCapturedUtteranceRef.current = dispatchCapturedUtterance;
+  }, [dispatchCapturedUtterance]);
+
+  const startBrowserFastListening = useCallback(() => {
+    stopBrowserSpeechRec();
     const SpeechRec = getSpeechRecCtor();
-    if (captureModeRef.current === "cloud_vad" || !SpeechRec) {
-      void startCloudVadListening();
+    if (!SpeechRec) {
+      setCaptureEngine("continuous_cloud");
+      engineRef.current = "continuous_cloud";
+      armContinuousSegmentRef.current?.();
       return;
     }
 
@@ -469,10 +507,11 @@ export default function LiveVoiceOverlay({
       const dispatchNow = () => {
         if (dispatched) return;
         const text = cleanDictatedText(`${finalBuf}${interimBuf}`);
-        stopCapture();
+        stopBrowserSpeechRec();
         if (!text) {
-          setPhase("idle");
-          setStatusHint("没听清内容 · 点击声波球重新说话");
+          if (openRef.current && !mutedRef.current) {
+            startBrowserFastListeningRef.current?.();
+          }
           return;
         }
         dispatched = true;
@@ -480,8 +519,10 @@ export default function LiveVoiceOverlay({
       };
 
       const scheduleAutoSend = () => {
-        if (silenceTimerRef.current) window.clearTimeout(silenceTimerRef.current);
-        silenceTimerRef.current = window.setTimeout(() => {
+        if (browserSilenceTimerRef.current) {
+          window.clearTimeout(browserSilenceTimerRef.current);
+        }
+        browserSilenceTimerRef.current = window.setTimeout(() => {
           dispatchNow();
         }, settingsRef.current.pauseMs);
       };
@@ -505,29 +546,39 @@ export default function LiveVoiceOverlay({
         }
         const liveText = cleanDictatedText(`${finalBuf}${interimBuf}`);
         if (liveText) {
+          setUserSpeaking(true);
           setUserCaption(liveText);
-          setMicLevel(0.7);
+          setMicLevel(0.68);
+          setStatusHint("听见你在说了 · 说完停顿自动接话…");
           scheduleAutoSend();
         }
       };
 
       rec.onerror = (evt) => {
-        stopCapture();
-        if (evt?.error === "network" || evt?.error === "service-not-allowed") {
-          setCaptureMode("cloud_vad");
-          captureModeRef.current = "cloud_vad";
-          setStatusHint("浏览器实时引擎受限，已自动切至云端稳态聆听…");
-          void startCloudVadListening();
-          return;
-        }
+        stopBrowserSpeechRec();
         if (evt?.error === "not-allowed") {
           setErrorText("麦克风权限被拒绝，请在浏览器或系统设置中开启权限。");
           setPhase("error");
           return;
         }
-        if (evt?.error === "no-speech") {
-          setPhase("idle");
-          setStatusHint("安静了一会儿 · 点击声波球继续说话");
+        if (
+          evt?.error === "network" ||
+          evt?.error === "service-not-allowed" ||
+          evt?.error === "audio-capture" ||
+          evt?.error === "language-not-supported"
+        ) {
+          setCaptureEngine("continuous_cloud");
+          engineRef.current = "continuous_cloud";
+          setStatusHint("浏览器实时引擎不可用，已自动切回云端直连连续通话…");
+          void startCallSessionRef.current?.();
+          return;
+        }
+        if (openRef.current && !mutedRef.current && phaseRef.current === "listening") {
+          window.setTimeout(() => {
+            if (openRef.current && !mutedRef.current && engineRef.current === "browser_fast") {
+              startBrowserFastListeningRef.current?.();
+            }
+          }, 220);
         }
       };
 
@@ -539,68 +590,365 @@ export default function LiveVoiceOverlay({
 
       speechRecRef.current = rec;
       setPhase("listening");
-      setUserCaption("");
-      setStatusHint(
-        `实时聆听中 · 停顿 ${(settingsRef.current.pauseMs / 1000).toFixed(1)}s 自动发声回应`,
-      );
+      setUserSpeaking(false);
+      setErrorText("");
+      setStatusHint("通话中（浏览器转写）· 直接开口说话，说完自动接话");
       rec.start();
     } catch {
-      setCaptureMode("cloud_vad");
-      captureModeRef.current = "cloud_vad";
-      void startCloudVadListening();
+      setCaptureEngine("continuous_cloud");
+      engineRef.current = "continuous_cloud";
+      void startCallSessionRef.current?.();
     }
-  }, [runLiveTextTurn, startCloudVadListening, stopCapture, visualPreview]);
+  }, [runLiveTextTurn, stopBrowserSpeechRec]);
 
   useEffect(() => {
-    startListeningRef.current = startListening;
-  }, [startListening]);
+    startBrowserFastListeningRef.current = startBrowserFastListening;
+  }, [startBrowserFastListening]);
+
+  const armContinuousSegment = useCallback(
+    ({ afterReply = false, customHint = "" } = {}) => {
+      if (!openRef.current) return;
+      if (mutedRef.current) {
+        setPhase("muted");
+        setStatusHint("麦克风已静音 · 取消静音后继续说话");
+        return;
+      }
+      if (visualPreview) {
+        setPhase("listening");
+        setUserSpeaking(false);
+        setStatusHint("本地视觉预览态 · 轻点声波球可体验全双工通话动效");
+        return;
+      }
+      if (engineRef.current === "browser_fast") {
+        startBrowserFastListening();
+        return;
+      }
+
+      const stream = streamRef.current;
+      if (!stream || stream.getTracks().every((t) => t.readyState === "ended")) {
+        void startCallSessionRef.current?.();
+        return;
+      }
+
+      // Reset current recorder cleanly while keeping persistent mic stream alive
+      const oldRec = recorderRef.current;
+      recorderRef.current = null;
+      if (oldRec && oldRec.state !== "inactive") {
+        try {
+          oldRec.stop();
+        } catch {
+          // Ignore stop errors.
+        }
+      }
+      clearSegmentTimer();
+      chunksRef.current = [];
+      speechDetectedRef.current = false;
+      vadRef.current?.resetTurn?.();
+      setUserSpeaking(false);
+
+      const options = buildVoiceRecorderOptions(MediaRecorder);
+      let recorder;
+      try {
+        recorder = new MediaRecorder(stream, options);
+      } catch {
+        const mimeType = selectRecorderMimeType(MediaRecorder);
+        recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      }
+      recorderRef.current = recorder;
+      segmentStartedAtRef.current = Date.now();
+      recorder.addEventListener("dataavailable", (evt) => {
+        if (recorderRef.current === recorder && evt.data?.size > 0) {
+          chunksRef.current.push(evt.data);
+        }
+      });
+      recorder.start(VOICE_RECORDER_TIMESLICE_MS);
+
+      setPhase("listening");
+      setErrorText("");
+      setStatusHint(
+        customHint ||
+          (afterReply
+            ? "轮到你说了 · 直接开口就行"
+            : `通话已接通 · 直接开口说话，说完停顿 ${(settingsRef.current.pauseMs / 1000).toFixed(1)}s 自动接话`),
+      );
+
+      // Guard long single utterance
+      segmentMaxTimerRef.current = window.setTimeout(() => {
+        if (phaseRef.current !== "listening" || !recorderRef.current) return;
+        if (speechDetectedRef.current) {
+          void dispatchCapturedUtteranceRef.current?.();
+        } else {
+          // Rotate empty silence segment cleanly so WebM container stays fresh and tiny
+          armContinuousSegmentRef.current?.({
+            customHint: "持续通话中 · 直接开口说话就行",
+          });
+        }
+      }, VOICE_MAX_DURATION_MS);
+    },
+    [clearSegmentTimer, startBrowserFastListening, visualPreview],
+  );
+
+  useEffect(() => {
+    armContinuousSegmentRef.current = armContinuousSegment;
+  }, [armContinuousSegment]);
+
+  const interruptAndResume = useCallback(
+    ({ resumeListening = true } = {}) => {
+      turnIdRef.current += 1;
+      clearPreviewTimers();
+      try {
+        transcribeAbortRef.current?.abort?.();
+      } catch {
+        // Ignore abort errors.
+      }
+      transcribeAbortRef.current = null;
+      stopBrowserSpeechRec();
+      queueRef.current?.interrupt?.();
+      splitterRef.current.reset();
+      onAbortGeneration?.();
+      setErrorText("");
+      if (resumeListening && openRef.current && !mutedRef.current) {
+        armContinuousSegmentRef.current?.({
+          customHint: "已打断对方 · 请直接说",
+        });
+      } else if (mutedRef.current) {
+        setPhase("muted");
+        setStatusHint("麦克风已静音 · 取消静音后继续说话");
+      }
+    },
+    [clearPreviewTimers, onAbortGeneration, stopBrowserSpeechRec],
+  );
+
+  useEffect(() => {
+    interruptAndResumeRef.current = interruptAndResume;
+  }, [interruptAndResume]);
+
+  const startCallSession = useCallback(async () => {
+    teardownAllMedia();
+    setErrorText("");
+    setMuted(false);
+    mutedRef.current = false;
+
+    if (visualPreview) {
+      setPhase("listening");
+      setStatusHint("本地视觉预览页 · 轻点声波球演示通话状态（真实对话请登录正式版）");
+      return;
+    }
+
+    // Pre-warm HerVoice STT on Render while mic opens
+    void warmLiveVoiceSession();
+
+    if (engineRef.current === "browser_fast" && getSpeechRecCtor()) {
+      if (Capacitor.isNativePlatform()) {
+        const perm = await requestNativeMediaPermissions({ microphone: true }).catch(() => null);
+        if (perm && perm.microphoneGranted === false) {
+          setErrorText("麦克风权限未允许，请在系统设置中为灯塔开启麦克风权限。");
+          setPhase("error");
+          setStatusHint("需要麦克风权限 · 授权后轻点声波球重试");
+          return;
+        }
+      }
+      startBrowserFastListening();
+      return;
+    }
+
+    if (!voiceRecordingSupported()) {
+      setErrorText("当前浏览器不支持连续麦克风采集，请使用 Chrome / Edge / Safari 或灯塔 App。");
+      setPhase("error");
+      setStatusHint("当前环境不支持麦克风 · 请更换浏览器");
+      return;
+    }
+
+    setPhase("connecting");
+    setStatusHint("正在请求麦克风并接通连续语音通话…");
+
+    try {
+      if (Capacitor.isNativePlatform()) {
+        const perm = await requestNativeMediaPermissions({ microphone: true }).catch(() => null);
+        if (perm && perm.microphoneGranted === false) {
+          throw new Error("麦克风权限未允许，请在手机系统应用权限中开启麦克风。");
+        }
+      }
+      const stream = await navigator.mediaDevices.getUserMedia(
+        buildVoiceCaptureConstraints(),
+      );
+      if (!openRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      streamRef.current = stream;
+      vadRef.current = createAdaptiveVadTracker({
+        pauseMs: settingsRef.current.pauseMs,
+      });
+
+      // Single persistent AudioContext + VAD monitor running across the ENTIRE call
+      levelMonitorRef.current = createVoiceLevelMonitor(stream, {
+        intervalMs: 80,
+        onLevel(normalized, rms, meta) {
+          if (!openRef.current) return;
+          if (mutedRef.current) {
+            setMicLevel(0);
+            return;
+          }
+          setMicLevel(normalized);
+          if (meta?.running === false) return;
+
+          const curPhase = phaseRef.current;
+          const vad = vadRef.current;
+          if (!vad) return;
+
+          if (curPhase === "speaking" && settingsRef.current.voiceBargeIn) {
+            const res = vad.feed(rms, { mode: "speaking" });
+            if (res.event === "barge_in") {
+              interruptAndResumeRef.current?.({ resumeListening: true });
+            }
+            return;
+          }
+
+          if (curPhase !== "listening") return;
+
+          const res = vad.feed(rms, {
+            mode: "listening",
+            pauseMs: settingsRef.current.pauseMs,
+          });
+          if (res.event === "speech_start") {
+            speechDetectedRef.current = true;
+            setUserSpeaking(true);
+            setStatusHint("听见你在说了…");
+          } else if (res.event === "pausing" && speechDetectedRef.current && res.silenceMs >= 320) {
+            setStatusHint("说完停顿中 · 即将自动接话…");
+          } else if (res.event === "utterance_end") {
+            void dispatchCapturedUtteranceRef.current?.();
+          } else if (
+            !speechDetectedRef.current &&
+            !segmentRotatingRef.current &&
+            Date.now() - segmentStartedAtRef.current >= SILENCE_ROTATE_MS
+          ) {
+            // Silently rotate idle silence segment every 12s to keep WebM header clean & memory flat
+            segmentRotatingRef.current = true;
+            armContinuousSegmentRef.current?.({
+              customHint: `持续通话中 · 直接开口说话就行`,
+            });
+            segmentRotatingRef.current = false;
+          }
+        },
+      });
+
+      playWakeChime();
+      armContinuousSegmentRef.current?.();
+    } catch (err) {
+      setErrorText(err?.message || "无法开启麦克风，请检查浏览器或系统麦克风权限。");
+      setPhase("error");
+      setStatusHint("麦克风未就绪 · 轻点声波球重新接通");
+    }
+  }, [startBrowserFastListening, teardownAllMedia, visualPreview]);
+
+  useEffect(() => {
+    startCallSessionRef.current = startCallSession;
+  }, [startCallSession]);
 
   useEffect(() => {
     if (!open) return undefined;
     const bootTimer = window.setTimeout(() => {
       if (!openRef.current) return;
-      playWakeChime();
-      startListeningRef.current?.();
-    }, 30);
+      void startCallSessionRef.current?.();
+    }, 20);
     return () => {
       window.clearTimeout(bootTimer);
       turnIdRef.current += 1;
-      stopCapture();
+      teardownAllMedia();
       queueRef.current?.interrupt?.();
     };
-  }, [open, stopCapture]);
+  }, [open, teardownAllMedia]);
 
   if (!open) return null;
 
-  function handleOrbClick() {
-    if (phase === "speaking" || phase === "thinking") {
-      interruptAll({ resumeListening: true });
-      return;
-    }
-    if (phase === "listening") {
-      if (recorderRef.current) {
-        void finishCloudVadAndSend();
-      } else if (speechRecRef.current) {
-        const text = cleanDictatedText(userCaption);
-        stopCapture();
-        if (text) void runLiveTextTurn(text);
-        else {
-          setPhase("idle");
-          setStatusHint("已暂停聆听 · 点击声波球重新说话");
-        }
-      } else {
-        setPhase("idle");
+  function runPreviewDemoCycle() {
+    clearPreviewTimers();
+    setUserCaption("（预览演示）今天下班好累，陪我聊两句吧。");
+    setAiCaption("");
+    setUserSpeaking(true);
+    setPhase("listening");
+    setStatusHint("听见你在说了…（停顿 1.2 秒后自动转入对方回应）");
+
+    previewTimersRef.current.push(
+      window.setTimeout(() => {
+        if (!openRef.current) return;
+        setUserSpeaking(false);
+        setPhase("thinking");
+        setStatusHint(`听懂了，${aiName} 正在组织回复…`);
+      }, 900),
+      window.setTimeout(() => {
+        if (!openRef.current) return;
+        setPhase("speaking");
+        setAiCaption("辛苦啦，先深呼吸一下，我在呢，慢慢跟我说说今天发生了什么。");
+        setStatusHint(`${aiName} 正在说话…（可直接开口打断）`);
+      }, 1800),
+      window.setTimeout(() => {
+        if (!openRef.current) return;
+        setPhase("listening");
+        setStatusHint("本地视觉预览页 · 真实连续语音通话请在正式站或 App 登录后使用");
+      }, 4200),
+    );
+  }
+
+  function toggleMute() {
+    unlockLiveAudioOutput();
+    const nextMuted = !muted;
+    setMuted(nextMuted);
+    mutedRef.current = nextMuted;
+    streamRef.current?.getAudioTracks?.().forEach((track) => {
+      track.enabled = !nextMuted;
+    });
+    if (nextMuted) {
+      stopBrowserSpeechRec();
+      void stopRecorderSegmentOnly({ collect: false });
+      if (phase === "listening") {
+        setPhase("muted");
+        setStatusHint("麦克风已静音 · 取消静音后直接继续说");
       }
+    } else if (phase === "muted" || phase === "error") {
+      armContinuousSegmentRef.current?.({ customHint: "已取消静音 · 直接开口说话就行" });
+    }
+  }
+
+  function handleOrbClick() {
+    unlockLiveAudioOutput();
+    if (visualPreview) {
+      runPreviewDemoCycle();
       return;
     }
-    startListening();
+    if (phase === "speaking" || phase === "thinking" || phase === "transcribing") {
+      interruptAndResume({ resumeListening: true });
+      return;
+    }
+    if (phase === "muted") {
+      toggleMute();
+      return;
+    }
+    if (phase === "error") {
+      void startCallSession();
+      return;
+    }
+    // If user is already mid-sentence and wants an instant cut without waiting pauseMs,
+    // gently allow orb tap to cut immediately while keeping normal flow 100% hands-free.
+    if (phase === "listening" && speechDetectedRef.current && recorderRef.current) {
+      void dispatchCapturedUtterance();
+    }
   }
 
   const orbScale =
-    phase === "listening"
-      ? 1 + Math.min(0.16, micLevel * 0.16)
+    phase === "listening" && !muted
+      ? 1 + Math.min(0.2, micLevel * 0.2)
       : phase === "speaking"
-        ? 1.06
+        ? 1.07
+        : 1;
+
+  const activeStep =
+    phase === "speaking"
+      ? 3
+      : phase === "transcribing" || phase === "thinking"
+        ? 2
         : 1;
 
   return (
@@ -608,15 +956,15 @@ export default function LiveVoiceOverlay({
       className="live-voice-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Live 实时语音对话"
+      aria-label="Live 全双工连续语音通话"
     >
       <div className={`live-voice-sheet is-${phase}`}>
         <header className="live-voice-header">
           <div className="live-voice-title">
             <span className={`live-voice-dot is-${phase}`} aria-hidden="true" />
-            <strong>与 {aiName} · Live 语音通话</strong>
+            <strong>{aiName} · Live</strong>
             <span className="live-voice-mode-badge">
-              {captureMode === "realtime" ? "实时流式" : "云端稳态"}
+              {muted ? "已静音" : "免手连续通话"}
             </span>
           </div>
           <div className="live-voice-header-actions">
@@ -632,9 +980,10 @@ export default function LiveVoiceOverlay({
             <button
               type="button"
               className="live-voice-icon-btn"
-              aria-label="关闭 Live 语音对话"
+              aria-label="挂断并关闭 Live 通话"
               onClick={() => {
-                interruptAll({ resumeListening: false });
+                interruptAndResume({ resumeListening: false });
+                teardownAllMedia();
                 onClose?.();
               }}
             >
@@ -643,10 +992,16 @@ export default function LiveVoiceOverlay({
           </div>
         </header>
 
+        {visualPreview && (
+          <p className="live-voice-preview-banner" role="note">
+            当前为本地视觉预览页（未连接账号与语音后端）。请打开正式版 www.dengtahome.com 或灯塔 App 登录后进行真实连续语音通话。
+          </p>
+        )}
+
         {showControls && (
-          <section className="live-voice-controls" aria-label="Live 语音音色与停顿节奏设置">
+          <section className="live-voice-controls" aria-label="Live 语音音色与节奏设置">
             <label>
-              <span>AI 神经网络音色（免 Key）</span>
+              <span>AI 神经网络音色（内置免 Key）</span>
               <select
                 value={liveSettings.voice}
                 onChange={(e) =>
@@ -677,10 +1032,10 @@ export default function LiveVoiceOverlay({
               />
             </label>
             <label>
-              <span>停顿容忍：{(liveSettings.pauseMs / 1000).toFixed(1)} 秒（防思考时抢话）</span>
+              <span>说完停顿多久接话：{(liveSettings.pauseMs / 1000).toFixed(1)} 秒</span>
               <input
                 type="range"
-                min="1000"
+                min="900"
                 max="3000"
                 step="100"
                 value={liveSettings.pauseMs}
@@ -692,51 +1047,78 @@ export default function LiveVoiceOverlay({
                 }
               />
             </label>
+            <label>
+              <span>听写引擎</span>
+              <select
+                value={captureEngine}
+                onChange={(e) => {
+                  const next = e.target.value === "browser_fast" ? "browser_fast" : "continuous_cloud";
+                  setCaptureEngine(next);
+                  engineRef.current = next;
+                  void startCallSession();
+                }}
+              >
+                <option value="continuous_cloud">云端直连连续听（推荐 · 国内与手机稳定）</option>
+                {getSpeechRecCtor() && (
+                  <option value="browser_fast">浏览器实时转写（需外网环境）</option>
+                )}
+              </select>
+            </label>
             <label className="live-voice-checkbox">
               <input
                 type="checkbox"
-                checked={liveSettings.autoContinue}
+                checked={liveSettings.voiceBargeIn}
                 onChange={(e) =>
                   setLiveSettings((prev) => ({
                     ...prev,
-                    autoContinue: e.target.checked,
+                    voiceBargeIn: e.target.checked,
                   }))
                 }
               />
-              <span>AI 说完后自动续听下一句（免手连续对话）</span>
+              <span>对方说话时，直接开口即可自然打断</span>
             </label>
           </section>
         )}
 
+        <div className="live-voice-steps" aria-label="当前通话阶段">
+          <span className={activeStep === 1 ? "is-active" : ""}>1. 直接说话</span>
+          <span className="live-voice-step-arrow" aria-hidden="true">→</span>
+          <span className={activeStep === 2 ? "is-active" : ""}>2. 停顿接话</span>
+          <span className="live-voice-step-arrow" aria-hidden="true">→</span>
+          <span className={activeStep === 3 ? "is-active" : ""}>3. 对方回应</span>
+        </div>
+
         <div className="live-voice-stage">
           <button
             type="button"
-            className={`live-voice-orb is-${phase}`}
+            className={`live-voice-orb is-${phase}${userSpeaking ? " is-user-speaking" : ""}`}
             style={{ transform: `scale(${orbScale.toFixed(3)})` }}
             onClick={handleOrbClick}
             aria-label={
-              phase === "speaking" || phase === "thinking"
-                ? "点击打断 AI 并说话"
-                : phase === "listening"
-                  ? "点击立即发送语音"
-                  : "点击开始说话"
+              phase === "speaking" || phase === "thinking" || phase === "transcribing"
+                ? "轻点打断对方并说话"
+                : phase === "muted"
+                  ? "取消静音继续通话"
+                  : phase === "error"
+                    ? "重新接通麦克风"
+                    : "持续通话声波球"
             }
           >
             <span className="live-voice-orb-ring" aria-hidden="true" />
             <span className="live-voice-orb-core" aria-hidden="true">
               {phase === "speaking" ? (
                 <Volume2 size={34} />
-              ) : phase === "listening" ? (
-                <Mic size={34} />
-              ) : (
+              ) : muted || phase === "error" ? (
                 <MicOff size={32} />
+              ) : (
+                <Mic size={34} />
               )}
             </span>
           </button>
 
           <p className="live-voice-status" role="status" aria-live="polite">
             {statusHint}
-            {phase === "listening" && captureMode === "cloud_vad"
+            {phase === "listening" && !muted && !visualPreview
               ? ` ${formatVoiceLevelMeter(micLevel)}`
               : ""}
           </p>
@@ -772,42 +1154,26 @@ export default function LiveVoiceOverlay({
           )}
         </div>
 
-        <footer className="live-voice-footer">
+        <footer className="live-voice-footer live-voice-footer-call">
           <button
             type="button"
-            className="live-voice-action-btn"
-            onClick={() => {
-              const nextMode = captureMode === "realtime" ? "cloud_vad" : "realtime";
-              setCaptureMode(nextMode);
-              captureModeRef.current = nextMode;
-              if (phase === "listening") {
-                window.setTimeout(() => startListeningRef.current?.(), 60);
-              }
-            }}
+            className={`live-voice-action-btn${muted ? " is-muted" : ""}`}
+            onClick={toggleMute}
           >
-            {captureMode === "realtime" ? "切云端稳态听" : "切实时流式听"}
-          </button>
-          <button
-            type="button"
-            className="live-voice-action-btn is-primary"
-            onClick={handleOrbClick}
-          >
-            {phase === "speaking" || phase === "thinking"
-              ? "打断并说话"
-              : phase === "listening"
-                ? "说完了 · 发送"
-                : "开始说话"}
+            {muted ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
+            <span>{muted ? "取消静音" : "静音麦克风"}</span>
           </button>
           <button
             type="button"
             className="live-voice-action-btn is-danger"
             onClick={() => {
-              interruptAll({ resumeListening: false });
+              interruptAndResume({ resumeListening: false });
+              teardownAllMedia();
               onClose?.();
             }}
           >
             <PhoneOff size={16} aria-hidden="true" />
-            <span>挂断</span>
+            <span>挂断通话</span>
           </button>
         </footer>
       </div>

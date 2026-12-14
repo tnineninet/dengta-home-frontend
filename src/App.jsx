@@ -150,6 +150,7 @@ import {
   mergeLivePerceptionContext,
   requestNativeMediaPermissions,
 } from "./live-perception.js";
+import { unlockLiveAudioOutput } from "./live-voice-queue.js";
 import {
   computeNextChronosHeartbeatDelayMs,
   detectBrowserTimeZone,
@@ -4818,6 +4819,9 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       setVoiceRetryWaitSeconds(retryAfterSeconds);
       setVoiceRetryAvailable(Boolean(lastVoiceAttemptRef.current));
       setVoiceFailure(error);
+      if (options.returnResult) {
+        throw error;
+      }
     } finally {
       if (voiceRequestRef.current === requestHandle) {
         voiceRequestRef.current = null;
@@ -6530,6 +6534,9 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       companionInteractionInFlightRef.current ||
       voiceBlocksComposer(voiceStateRef.current)
     ) {
+      if (liveHooks && (text || attachmentsToSend.length > 0)) {
+        liveHooks.onError?.("上一条回复仍在处理中，请稍等片刻再继续说。");
+      }
       return;
     }
 
@@ -7406,6 +7413,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
               }已经保存。文字和附件仍保留，点“重试”会继续生成，不会重复保存。`
             : "本轮没有确认保存，文字和附件已保留，可以直接点“重试”。";
       setNotice(`${publicErrorMessage} ${retryGuidance}`);
+      liveHooks?.onError?.(publicErrorMessage);
       if (!sendSucceeded) {
         if (restoreDraft) {
           if (messageReferenceAtRequest) {
@@ -9447,6 +9455,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
                     title="Live 语音通话：边说边识别、边生成边逐句开口回答、支持随时打断"
                     disabled={isCompanionResponding}
                     onClick={() => {
+                      unlockLiveAudioOutput();
                       setIsComposerMenuOpen(false);
                       setIsLiveVoiceOpen(true);
                     }}

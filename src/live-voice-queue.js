@@ -17,9 +17,50 @@ export const LIVE_NEURAL_VOICES = Object.freeze([
 export const DEFAULT_LIVE_VOICE_SETTINGS = Object.freeze({
   voice: "",
   speed: 0.95,
-  pauseMs: 1600,
+  pauseMs: 1200,
   autoContinue: true,
+  voiceBargeIn: true,
 });
+
+// Tiny valid 44-byte silent PCM WAV used to unlock HTMLAudioElement inside a user click gesture
+// so hands-free streaming TTS sentences play automatically without browser autoplay errors.
+const SILENT_UNLOCK_WAV_URI =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+let sharedUnlockedAudio = null;
+
+export function unlockLiveAudioOutput() {
+  if (typeof globalThis.Audio !== "function") return null;
+  try {
+    if (!sharedUnlockedAudio) {
+      sharedUnlockedAudio = new globalThis.Audio();
+      sharedUnlockedAudio.preload = "auto";
+    }
+    sharedUnlockedAudio.muted = true;
+    sharedUnlockedAudio.src = SILENT_UNLOCK_WAV_URI;
+    const playPromise = sharedUnlockedAudio.play?.();
+    if (playPromise && typeof playPromise.then === "function") {
+      playPromise
+        .then(() => {
+          try {
+            sharedUnlockedAudio.pause?.();
+            sharedUnlockedAudio.muted = false;
+            sharedUnlockedAudio.currentTime = 0;
+          } catch {
+            // Ignore reset failures.
+          }
+        })
+        .catch(() => {
+          if (sharedUnlockedAudio) sharedUnlockedAudio.muted = false;
+        });
+    } else {
+      sharedUnlockedAudio.muted = false;
+    }
+    return sharedUnlockedAudio;
+  } catch {
+    return null;
+  }
+}
 
 export function clampLiveSpeed(value) {
   const parsed = Number(value);
@@ -50,7 +91,7 @@ export function cleanSpeakableSegment(raw) {
  * entire reply to finish.
  */
 export function createSentenceStreamSplitter({
-  firstClauseMinChars = 14,
+  firstClauseMinChars = 10,
   sentenceMinChars = 4,
   maxSegmentChars = 140,
 } = {}) {
@@ -146,6 +187,119 @@ export function createSentenceStreamSplitter({
   return { pushDelta, flush, reset };
 }
 
+function liveAudioExtension(mimeType) {
+  const mime = String(mimeType || "").toLowerCase();
+  if (mime.includes("ogg")) return "ogg";
+  if (mime.includes("mp4") || mime.includes("m4a")) return "m4a";
+  if (mime.includes("wav")) return "wav";
+  return "webm";
+}
+
+/**
+ * Lightweight wake-up probe when Live call opens: wakes HerVoice STT on Render
+ * asynchronously while the user is still speaking their first sentence.
+ */
+export async function warmLiveVoiceSession({
+  fetchImpl = globalThis.fetch,
+  authSession = defaultAuthSession,
+} = {}) {
+  if (typeof fetchImpl !== "function") return null;
+  try {
+    const authContext = await authSession?.getRequestContext?.();
+    const res = await fetchImpl(`${API_BASE_URL}/voice/live-voices`, {
+      method: "GET",
+      headers: {
+        ...(authContext?.accessToken
+          ? { Authorization: `Bearer ${authContext.accessToken}` }
+          : {}),
+        ...(authContext?.companionId
+          ? { "X-DengTa-Companion-Id": authContext.companionId }
+          : {}),
+      },
+    });
+    if (!res.ok) return null;
+    return await res.json().catch(() => null);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fast cloud STT-only endpoint for continuous Live calls: turns a short Opus
+ * utterance into text in ~1s so the frontend immediately streams /chat/stream
+ * and begins speaking the first sentence without waiting for the entire reply.
+ */
+export async function requestLiveTranscribeAudio(
+  blob,
+  {
+    signal = null,
+    fetchImpl = globalThis.fetch,
+    authSession = defaultAuthSession,
+    timeoutMs = 28_000,
+  } = {},
+) {
+  if (!(blob instanceof Blob) || blob.size === 0) {
+    const emptyErr = new Error("没有采集到有效语音。");
+    emptyErr.code = "VOICE_EMPTY_TRANSCRIPT";
+    throw emptyErr;
+  }
+  if (typeof fetchImpl !== "function") {
+    throw new Error("当前环境无法上传语音转写。");
+  }
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const authContext = await authSession?.getRequestContext?.();
+    const formData = new FormData();
+    const ext = liveAudioExtension(blob.type);
+    formData.append("file", blob, `live-utterance.${ext}`);
+    const response = await fetchImpl(`${API_BASE_URL}/voice/transcribe`, {
+      method: "POST",
+      headers: {
+        ...(authContext?.accessToken
+          ? { Authorization: `Bearer ${authContext.accessToken}` }
+          : {}),
+        ...(authContext?.companionId
+          ? { "X-DengTa-Companion-Id": authContext.companionId }
+          : {}),
+      },
+      body: formData,
+      signal: controller.signal,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const err = new Error(
+        String(payload?.message || "").trim() ||
+          `语音识别失败（HTTP ${response.status}）`,
+      );
+      err.status = response.status;
+      err.code = payload?.code || payload?.error_code || "";
+      throw err;
+    }
+    const transcript = String(payload?.transcript || "").trim();
+    if (!transcript) {
+      const emptyErr = new Error("刚才没有听清人声，请继续说。");
+      emptyErr.status = 422;
+      emptyErr.code = "VOICE_EMPTY_TRANSCRIPT";
+      throw emptyErr;
+    }
+    return {
+      transcript,
+      emotion: String(payload?.emotion || "neutral"),
+      confidence: Number(payload?.confidence) || 0,
+      sttMs: Number(payload?.stt_ms) || 0,
+    };
+  } finally {
+    globalThis.clearTimeout(timer);
+    signal?.removeEventListener?.("abort", onAbort);
+  }
+}
+
 export async function requestLiveTtsAudio(
   text,
   {
@@ -228,7 +382,8 @@ function defaultPlayAudioBlob(
       return;
     }
     const url = URLImpl.createObjectURL(blob);
-    const audio = new AudioImpl();
+    const useShared = AudioImpl === globalThis.Audio && sharedUnlockedAudio;
+    const audio = useShared ? sharedUnlockedAudio : new AudioImpl();
     let settled = false;
     const cleanup = () => {
       audio.onended = null;
@@ -253,12 +408,13 @@ function defaultPlayAudioBlob(
       finish(null, true);
     };
     signal?.addEventListener?.("abort", onAbort, { once: true });
+    audio.muted = false;
     audio.preload = "auto";
     audio.src = url;
     audio.onended = () => finish(null, false);
     audio.onerror = () => finish(new Error("音频播放失败。"));
     Promise.resolve(audio.play()).catch(() =>
-      finish(new Error("浏览器阻止了自动播放，请轻点声波球继续。")),
+      finish(new Error("浏览器阻止了自动播放，请轻点声波球解锁声音。")),
     );
   });
 }
