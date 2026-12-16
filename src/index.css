@@ -4445,6 +4445,29 @@ button:disabled {
   padding: 11px;
   border-radius: 10px;
   background: #f8f2f4;
+  color: #2f2027;
+}
+
+.mcp-enable-toggle strong {
+  color: inherit;
+}
+
+.mcp-enable-toggle small {
+  color: #6b5660;
+}
+
+:root[data-dengta-appearance="night"] .mcp-enable-toggle {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f4edf2;
+}
+
+:root[data-dengta-appearance="night"] .mcp-enable-toggle strong {
+  color: #ffffff;
+}
+
+:root[data-dengta-appearance="night"] .mcp-enable-toggle small {
+  color: rgba(244, 237, 242, 0.78);
 }
 
 .mcp-enable-toggle input {

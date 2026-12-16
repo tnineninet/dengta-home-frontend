@@ -33,7 +33,7 @@ assert.match(component, /只有选择 Bearer 或 API Key 时才需要服务器�
 assert.match(component, /添加 MCP 时不需要再输入管理口令/);
 assert.match(component, /auth_type: "none"/);
 assert.match(component, /不需要授权（默认）/);
-assert.match(component, /mcpRequest\("\/api\/mcp\/connections\/manage"\)/);
+assert.match(component, /mcpRequest\("\/api\/mcp\/connections\/manage",\s*\{\s*signal\s*\}\)/);
 assert.doesNotMatch(component, /X-MCP-Admin-Secret/);
 assert.doesNotMatch(component, /isValidAdminSecret/);
 assert.doesNotMatch(component, /设备管理口令/);

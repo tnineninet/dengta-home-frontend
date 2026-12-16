@@ -585,6 +585,9 @@ export function createVoiceTurnRequest(
       reject(error);
     }
 
+    const reqSnap = authSession?.getSnapshot?.();
+    const reqUserId = reqSnap?.user?.id || "";
+    const reqCompanionId = reqSnap?.activeCompanionId || "";
     xhr.upload?.addEventListener("load", finishUpload, { once: true });
     xhr.addEventListener(
       "load",
@@ -594,22 +597,38 @@ export function createVoiceTurnRequest(
         finishUpload();
         const data = parsedResponse(xhr);
         if (xhr.status >= 200 && xhr.status < 300) {
-          authSession?.captureCompanionFromResponse?.({
-            headers: {
-              get(name) {
-                return xhr.getResponseHeader?.(name) || "";
+          const curSnap = authSession?.getSnapshot?.();
+          const sameUser = !reqUserId || (curSnap?.user?.id || "") === reqUserId;
+          const sameCompanion =
+            !reqCompanionId || (curSnap?.activeCompanionId || "") === reqCompanionId;
+          if (sameUser && sameCompanion) {
+            authSession?.captureCompanionFromResponse?.({
+              headers: {
+                get(name) {
+                  return xhr.getResponseHeader?.(name) || "";
+                },
               },
-            },
-          });
+            });
+          }
           resolve(data);
           return;
+        }
+        const errCode = cleanDisplayText(data.code, 80) || "";
+        if (
+          xhr.status === 401 &&
+          (!errCode ||
+            errCode === "invalid_session" ||
+            errCode === "authentication_required" ||
+            errCode === "token_expired")
+        ) {
+          authSession?.invalidateSession?.();
         }
         const error = new Error(
           cleanDisplayText(data.message || data.detail, 300) ||
             `语音请求失败（${xhr.status || "网络错误"}）。`,
         );
         error.status = Number(xhr.status) || 0;
-        error.code = cleanDisplayText(data.code, 80) || "";
+        error.code = errCode;
         const retryAfterHeader = Number(
           xhr.getResponseHeader?.("Retry-After") || 0,
         );

@@ -31,7 +31,7 @@ export default function LocalDiagnostics({ scope }) {
   const [copyState, setCopyState] = useState("");
   const [showBreadcrumbs, setShowBreadcrumbs] = useState(false);
 
-  const summary = useMemo(() => summarizeOperationFailures(scope), [scope, entries]);
+  const summary = useMemo(() => summarizeOperationFailures(scope, entries), [scope, entries]);
   const modules = useMemo(
     () => ["all", ...new Set(entries.map((item) => item.label || item.code))],
     [entries],

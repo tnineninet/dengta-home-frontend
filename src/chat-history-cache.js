@@ -229,9 +229,9 @@ export async function readCachedHistory(sessionId) {
 }
 
 /** 写入服务器确认过的原始历史（内存立即生效，IndexedDB 去抖写入）。 */
-export function writeCachedHistory(sessionId, rawMessages) {
+export function writeCachedHistory(sessionId, rawMessages, scope = activeScope) {
   if (!sessionId || !Array.isArray(rawMessages)) return;
-  const key = cacheKey(sessionId);
+  const key = cacheKey(sessionId, scope);
   const entry = {
     messages: rawMessages.slice(-MAX_CACHED_MESSAGES),
     savedAt: Date.now(),
@@ -255,9 +255,9 @@ export function writeCachedHistory(sessionId, rawMessages) {
   );
 }
 
-export function clearCachedHistory(sessionId) {
+export function clearCachedHistory(sessionId, scope = activeScope) {
   if (!sessionId) return;
-  const key = cacheKey(sessionId);
+  const key = cacheKey(sessionId, scope);
   memory.delete(key);
   if (pendingWrites.has(key)) {
     clearTimeout(pendingWrites.get(key));

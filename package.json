@@ -44,7 +44,7 @@
     "test:sticker-import": "node --test test/sticker-shelf.test.js test/sticker-import.test.js test/sticker-import.component.test.js test/animated-stickers.test.js",
     "test:composer-interactions": "node test/composer-interactions.test.js && node --test test/composer-resize.test.js && node test/chat-experience.test.js",
     "test:message-reference": "node test/message-reference.test.js",
-    "test:voice": "node test/voice.test.js && node --test test/live-voice-mode.test.js test/voice-stt-optimization.test.js",
+    "test:voice": "node test/voice.test.js && node --test test/live-voice-mode.test.js test/voice-stt-optimization.test.js test/marathon-frontend-hardening.test.js",
     "test:voice-output": "node test/voice-output.test.js",
     "test:chat-tools": "node test/chat-tools.test.js",
     "test:chat-latency": "node test/chat-latency.test.js && node --test test/legacy-tool-markup.test.js test/chat-markdown.test.js && node --test test/chat-transcript.test.js test/chat-message-time.test.js test/chat-row-identity.test.js && node --test test/chat-send-preparation.test.js && npm run test:chat-text-impact",

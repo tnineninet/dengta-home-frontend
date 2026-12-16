@@ -146,22 +146,27 @@ function toolRiskLabel(toolName) {
   return NETEASE_TOOL_RISKS[toolName] || "外部工具";
 }
 
-async function mcpRequest(path, { method = "GET", body } = {}) {
+async function mcpRequest(path, { method = "GET", body, signal } = {}) {
   try {
     return await apiRequest(path, {
       method,
+      signal,
       timeoutMs: method === "GET" || method === "DELETE" ? 12_000 : 90_000,
       headers: { Accept: "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (error) {
-    throw new Error(
+    if (error?.name === "AbortError" && signal?.aborted) throw error;
+    const wrapped = new Error(
       settingsServiceErrorMessage(
         error,
         "无法连接 DengTa 后端，请稍后再试 / Unable to connect to the DengTa backend. Try again shortly.",
       ),
       { cause: error },
     );
+    if (error?.status) wrapped.status = error.status;
+    if (error?.code) wrapped.code = error.code;
+    throw wrapped;
   }
 }
 
@@ -195,7 +200,10 @@ export default function McpDeviceCenter() {
   const [busy, setBusy] = useState("");
   const [feedback, setFeedback] = useState("");
   const [mcpApps, setMcpApps] = useState(FALLBACK_MCP_APPS);
+  const mountedRef = useRef(true);
   const voiceMcpDirtyRef = useRef(false);
+  const voiceMcpEditRevRef = useRef(0);
+  const voiceMcpBusyRef = useRef(false);
   const [voiceMcp, setVoiceMcp] = useState(DEFAULT_VOICE_MCP_PROFILE);
   const [voiceMcpLoaded, setVoiceMcpLoaded] = useState(false);
   const [voiceMcpBusy, setVoiceMcpBusy] = useState("");
@@ -203,18 +211,21 @@ export default function McpDeviceCenter() {
   const [voiceMcpTestReceipt, setVoiceMcpTestReceipt] = useState(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     let active = true;
-    mcpRequest("/api/mcp/connections/status")
+    const controller = new AbortController();
+    const { signal } = controller;
+    mcpRequest("/api/mcp/connections/status", { signal })
       .then((data) => { if (active) setStatus({ ...data, checking: false }); })
-      .catch((error) => { if (active) setStatus({ checking: false, available: false, message: error.message }); });
-    mcpRequest("/api/mcp/connections/manage")
+      .catch((error) => { if (active && !signal.aborted) setStatus({ checking: false, available: false, message: error.message }); });
+    mcpRequest("/api/mcp/connections/manage", { signal })
       .then((data) => { if (active) setConnections(data.connections || []); })
-      .catch((error) => { if (active) setFeedback(error.message); })
+      .catch((error) => { if (active && !signal.aborted) setFeedback(error.message); })
       .finally(() => { if (active) setLoaded(true); });
-    mcpRequest("/api/v2/mcp/catalog")
+    mcpRequest("/api/v2/mcp/catalog", { signal })
       .then((data) => { if (active && Array.isArray(data.apps) && data.apps.length) setMcpApps(data.apps); })
       .catch(() => {});
-    getVoiceMcpConfig()
+    getVoiceMcpConfig({ signal })
       .then((data) => {
         if (!active) return;
         if (data?.voice_mcp && !voiceMcpDirtyRef.current) {
@@ -222,14 +233,18 @@ export default function McpDeviceCenter() {
         }
       })
       .catch((error) => {
-        if (active) {
+        if (active && !signal.aborted) {
           setVoiceMcpFeedback({ tone: "error", text: error?.message || "读取自定义语音 MCP 配置失败，可稍后重试。" });
         }
       })
       .finally(() => {
         if (active) setVoiceMcpLoaded(true);
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      mountedRef.current = false;
+      controller.abort();
+    };
   }, []);
 
   const enabledTools = useMemo(
@@ -324,6 +339,7 @@ export default function McpDeviceCenter() {
 
   function updateVoiceMcpField(updater, { resetDiscovery = false } = {}) {
     voiceMcpDirtyRef.current = true;
+    voiceMcpEditRevRef.current += 1;
     setVoiceMcp((current) => {
       const next = typeof updater === "function" ? updater(current) : { ...current, ...updater };
       if (!resetDiscovery) return next;
@@ -343,26 +359,32 @@ export default function McpDeviceCenter() {
   }
 
   async function handleDiscoverVoiceMcp() {
+    if (voiceMcpBusyRef.current) return;
+    voiceMcpBusyRef.current = true;
+    const rev = voiceMcpEditRevRef.current;
     setVoiceMcpBusy("discover");
     setVoiceMcpFeedback(null);
     setVoiceMcpTestReceipt(null);
     try {
       const data = await discoverVoiceMcpEndpoint(voiceMcp);
+      if (!mountedRef.current) return;
       const nextTools = Array.isArray(data.tools) ? data.tools : [];
       const nextToolNames = new Set(nextTools.map((tool) => tool.name));
-      setVoiceMcp((current) => ({
-        ...current,
-        protocol_version: data.protocol_version || current.protocol_version,
-        discovered_tools: nextTools,
-        stt_tool:
-          current.stt_tool && nextToolNames.has(current.stt_tool)
-            ? current.stt_tool
-            : data.suggested_stt_tool || "",
-        tts_tool:
-          current.tts_tool && nextToolNames.has(current.tts_tool)
-            ? current.tts_tool
-            : data.suggested_tts_tool || "",
-      }));
+      if (voiceMcpEditRevRef.current === rev) {
+        setVoiceMcp((current) => ({
+          ...current,
+          protocol_version: data.protocol_version || current.protocol_version,
+          discovered_tools: nextTools,
+          stt_tool:
+            current.stt_tool && nextToolNames.has(current.stt_tool)
+              ? current.stt_tool
+              : data.suggested_stt_tool || "",
+          tts_tool:
+            current.tts_tool && nextToolNames.has(current.tts_tool)
+              ? current.tts_tool
+              : data.suggested_tts_tool || "",
+        }));
+      }
       setVoiceMcpFeedback({
         tone: "success",
         text:
@@ -371,21 +393,30 @@ export default function McpDeviceCenter() {
             : `已连接 ${data.server_name || "自定义语音 MCP"}，发现 ${nextTools.length} 个工具${data.suggested_stt_tool ? `，推荐 STT: ${data.suggested_stt_tool}` : ""}${data.suggested_tts_tool ? `，推荐 TTS: ${data.suggested_tts_tool}` : ""}。`,
       });
     } catch (error) {
-      setVoiceMcpFeedback({ tone: "error", text: error.message });
+      if (mountedRef.current) {
+        setVoiceMcpFeedback({ tone: "error", text: error.message });
+      }
     } finally {
-      setVoiceMcpBusy("");
+      voiceMcpBusyRef.current = false;
+      if (mountedRef.current) setVoiceMcpBusy("");
     }
   }
 
   async function handleSaveVoiceMcp(event) {
     event?.preventDefault?.();
+    if (voiceMcpBusyRef.current) return;
+    voiceMcpBusyRef.current = true;
+    const rev = voiceMcpEditRevRef.current;
     setVoiceMcpBusy("save");
     setVoiceMcpFeedback(null);
     setVoiceMcpTestReceipt(null);
     try {
       const saved = await saveVoiceMcpConfig(voiceMcp);
-      voiceMcpDirtyRef.current = false;
-      setVoiceMcp(saved);
+      if (!mountedRef.current) return;
+      if (voiceMcpEditRevRef.current === rev) {
+        voiceMcpDirtyRef.current = false;
+        setVoiceMcp(saved);
+      }
       setVoiceMcpFeedback({
         tone: "success",
         text: saved.enabled
@@ -393,63 +424,84 @@ export default function McpDeviceCenter() {
           : "自定义语音 MCP 配置已保存（当前未启用，将继续使用服务器默认语音）。",
       });
     } catch (error) {
-      setVoiceMcpFeedback({ tone: "error", text: error.message });
+      if (mountedRef.current) {
+        setVoiceMcpFeedback({ tone: "error", text: error.message });
+      }
     } finally {
-      setVoiceMcpBusy("");
+      voiceMcpBusyRef.current = false;
+      if (mountedRef.current) setVoiceMcpBusy("");
     }
   }
 
   async function handleTestVoiceMcp() {
+    if (voiceMcpBusyRef.current) return;
+    voiceMcpBusyRef.current = true;
+    const rev = voiceMcpEditRevRef.current;
     setVoiceMcpBusy("test");
     setVoiceMcpFeedback(null);
     setVoiceMcpTestReceipt(null);
     try {
       const receipt = await testVoiceMcpConfig(voiceMcp);
+      if (!mountedRef.current) return;
       setVoiceMcpTestReceipt(receipt);
-      setVoiceMcp((current) => ({
-        ...current,
-        last_status: "connected",
-        last_error: null,
-        discovered_tools: Array.isArray(receipt.discovered_tools) && receipt.discovered_tools.length
-          ? receipt.discovered_tools
-          : current.discovered_tools,
-      }));
+      if (voiceMcpEditRevRef.current === rev) {
+        setVoiceMcp((current) => ({
+          ...current,
+          last_status: "connected",
+          last_error: null,
+          discovered_tools: Array.isArray(receipt.discovered_tools) && receipt.discovered_tools.length
+            ? receipt.discovered_tools
+            : current.discovered_tools,
+        }));
+      }
       setVoiceMcpFeedback({
         tone: "success",
         text: `连通自测通过（耗时 ${receipt.latency_ms}ms${receipt.tts_tested ? `，实测返回音频 ${receipt.sample_audio_bytes} 字节 / ${receipt.sample_audio_mime}` : ""}）。`,
       });
     } catch (error) {
-      setVoiceMcp((current) => ({
-        ...current,
-        last_status: "error",
-        last_error: error.message,
-      }));
-      setVoiceMcpFeedback({ tone: "error", text: error.message });
+      if (mountedRef.current) {
+        if (voiceMcpEditRevRef.current === rev) {
+          setVoiceMcp((current) => ({
+            ...current,
+            last_status: "error",
+            last_error: error.message,
+          }));
+        }
+        setVoiceMcpFeedback({ tone: "error", text: error.message });
+      }
     } finally {
-      setVoiceMcpBusy("");
+      voiceMcpBusyRef.current = false;
+      if (mountedRef.current) setVoiceMcpBusy("");
     }
   }
 
   async function handleResetVoiceMcp() {
+    if (voiceMcpBusyRef.current) return;
     if (typeof window !== "undefined" && typeof window.confirm === "function") {
       const confirmed = window.confirm("确定要清除已保存的自定义语音 MCP 配置与加密令牌，并恢复服务器默认语音引擎吗？");
       if (!confirmed) return;
     }
+    voiceMcpBusyRef.current = true;
     setVoiceMcpBusy("delete");
     setVoiceMcpFeedback(null);
     setVoiceMcpTestReceipt(null);
     try {
       await deleteVoiceMcpConfig();
+      if (!mountedRef.current) return;
       voiceMcpDirtyRef.current = false;
+      voiceMcpEditRevRef.current += 1;
       setVoiceMcp(DEFAULT_VOICE_MCP_PROFILE);
       setVoiceMcpFeedback({
         tone: "info",
         text: "已清除自定义语音 MCP 配置，恢复服务器默认语音引擎。",
       });
     } catch (error) {
-      setVoiceMcpFeedback({ tone: "error", text: error.message });
+      if (mountedRef.current) {
+        setVoiceMcpFeedback({ tone: "error", text: error.message });
+      }
     } finally {
-      setVoiceMcpBusy("");
+      voiceMcpBusyRef.current = false;
+      if (mountedRef.current) setVoiceMcpBusy("");
     }
   }
 

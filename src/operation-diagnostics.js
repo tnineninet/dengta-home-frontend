@@ -124,8 +124,8 @@ export function readOperationFailures(scope) { return rows.get(scope) || EMPTY; 
 export function clearOperationFailures(scope) { rows.delete(scope); listeners.forEach((listener) => listener()); }
 export function subscribeOperationFailures(listener) { listeners.add(listener); return () => listeners.delete(listener); }
 
-export function summarizeOperationFailures(scope) {
-  const list = readOperationFailures(scope);
+export function summarizeOperationFailures(scope, entriesOverride = null) {
+  const list = Array.isArray(entriesOverride) ? entriesOverride : readOperationFailures(scope);
   const byModule = new Map();
   let runtimeCount = 0;
   let durationSum = 0;

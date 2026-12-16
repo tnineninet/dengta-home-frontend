@@ -75,7 +75,7 @@ export default function MusicChatCard({ music, onPlaybackChange, onAudioRefresh 
     }
   }
 
-  useEffect(() => { refreshAudioRef.current = refreshAudio; }, [refreshAudio]);
+  useEffect(() => { refreshAudioRef.current = refreshAudio; });
   useEffect(() => { if (audioRef.current) audioRef.current.playbackRate = playbackRate; }, [playbackRate, audioUrl]);
 
   async function openLyrics() {

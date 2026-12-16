@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { mountSurpriseMap } from "./surprise-map-display.js";
 
 const MESSAGES = {
@@ -28,13 +28,13 @@ export default function SurpriseLetterMap({
   const host = useRef(null), runtime = useRef(null), select = useRef(onSelect), viewport = useRef(onViewport), pick = useRef(onPick), source = useRef(tileSource), fallback = useRef(onTilesUnavailable);
   const [status, setStatus] = useState("loading"), [attempt, setAttempt] = useState(0);
   const unavailableNotified = useRef(false);
-  const reportStatus = value => {
+  const reportStatus = useCallback((value) => {
     setStatus(value);
     if (["unavailable", "timeout"].includes(value) && !unavailableNotified.current) {
       unavailableNotified.current = true;
       fallback.current?.();
     }
-  };
+  }, []);
   useEffect(() => { select.current = onSelect; }, [onSelect]);
   useEffect(() => { fallback.current = onTilesUnavailable; }, [onTilesUnavailable]);
   useEffect(() => { unavailableNotified.current = false; }, [tileSource]);
@@ -45,12 +45,11 @@ export default function SurpriseLetterMap({
   useEffect(() => {
     const controller = mount(host.current, { onStatus: reportStatus, onSelect: id => select.current?.(id), onViewport: bounds => viewport.current?.(bounds), picker, onPick: point => pick.current?.(point), tileSource: source.current, tiles });
     runtime.current = controller;
-    // Radar↔street or fallback-source switches remount the runtime; replay the
-    // current letters immediately or the new map stays empty until a feed change.
-    controller.update({ items, position, selectedId, pickerPoint });
     return () => { controller.destroy(); if (runtime.current === controller) runtime.current = null; };
-  }, [mount, attempt, picker, tileSourceKey, tiles]);
-  useEffect(() => { runtime.current?.update({ items, position, selectedId, pickerPoint }); }, [items, position, selectedId, pickerPoint, attempt]);
+  }, [mount, attempt, picker, reportStatus, tileSourceKey, tiles]);
+  useEffect(() => {
+    runtime.current?.update({ items, position, selectedId, pickerPoint });
+  }, [items, position, selectedId, pickerPoint, attempt, mount, picker, tileSourceKey, tiles]);
 
   function handleLocateControl() {
     if (position && runtime.current?.centerOnUser?.()) {

@@ -46,27 +46,36 @@ export function normalizeVoiceMcpDraft(raw = {}) {
   };
 }
 
-async function voiceMcpRequest(path, { method = "GET", body, requestImpl = apiRequest } = {}) {
+async function voiceMcpRequest(path, { method = "GET", body, signal, requestImpl = apiRequest } = {}) {
   try {
     return await requestImpl(path, {
       method,
+      signal,
       timeoutMs: method === "GET" || method === "DELETE" ? 12_000 : 60_000,
       headers: { Accept: "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (error) {
-    throw new Error(
-      settingsServiceErrorMessage(
-        error,
-        "无法连接自定义语音 MCP 服务，请检查网络后重试。",
-      ),
+    if (error?.name === "AbortError" && signal?.aborted) throw error;
+    const status = Number(error?.status) || 0;
+    const fallbackHint =
+      status === 429
+        ? "语音 MCP 请求过于频繁，请稍候再试。"
+        : status === 502 || status === 504
+          ? "自定义语音服务响应超时或不可达，请检查接口地址与状态。"
+          : "无法连接自定义语音 MCP 服务，请检查网络后重试。";
+    const wrapped = new Error(
+      settingsServiceErrorMessage(error, fallbackHint),
       { cause: error },
     );
+    if (status) wrapped.status = status;
+    if (error?.code) wrapped.code = error.code;
+    throw wrapped;
   }
 }
 
-export async function getVoiceMcpConfig({ requestImpl = apiRequest } = {}) {
-  const data = await voiceMcpRequest("/api/v2/voice-mcp", { method: "GET", requestImpl });
+export async function getVoiceMcpConfig({ signal, requestImpl = apiRequest } = {}) {
+  const data = await voiceMcpRequest("/api/v2/voice-mcp", { method: "GET", signal, requestImpl });
   return {
     voice_mcp: normalizeVoiceMcpDraft(data?.voice_mcp),
     device_connections: Array.isArray(data?.device_connections)

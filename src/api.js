@@ -88,6 +88,9 @@ async function fetchFromApi(path, options = {}) {
         authSession?.getRequestContext?.(),
         effectiveSignal,
       );
+      const reqSnapshot = authSession?.getSnapshot?.();
+      const reqUserId = reqSnapshot?.user?.id || "";
+      const reqCompanionId = reqSnapshot?.activeCompanionId || "";
       const headers = new Headers(requestOptions.headers || {});
       const traceId = sanitizeTraceId(headers.get("X-DengTa-Trace-Id")) || createTraceId();
       headers.set("X-DengTa-Trace-Id", traceId);
@@ -129,7 +132,13 @@ async function fetchFromApi(path, options = {}) {
       } catch {
         // Synthetic frozen Response mocks in tests may disallow property writes.
       }
-      authSession?.captureCompanionFromResponse?.(response);
+      const curSnapshot = authSession?.getSnapshot?.();
+      const sameUser = !reqSnapshot || !reqUserId || (curSnapshot?.user?.id || "") === reqUserId;
+      const sameCompanion =
+        !reqSnapshot || !reqCompanionId || (curSnapshot?.activeCompanionId || "") === reqCompanionId;
+      if (sameUser && sameCompanion) {
+        authSession?.captureCompanionFromResponse?.(response);
+      }
       if (
         attempt < retryDelays.length - 1 &&
         RETRYABLE_SERVER_STATUSES.has(response.status)

@@ -647,8 +647,9 @@ export default function DlnaCastPlayer({ info, userName = "你", aiName = "伴�
       setPosition({ positionMs: Math.max(0, result.positionMs), durationMs: Math.max(0, result.durationMs) });
     }
   });
+  const isManualWebFallback = manualMedia?.webFallback === true;
   useEffect(() => {
-    if (!mediaUrl || manualMedia?.webFallback) return;
+    if (!mediaUrl || isManualWebFallback) return;
     let active = true, busy = false, unsupported = false;
     let timer;
     const poll = async () => {
@@ -669,7 +670,7 @@ export default function DlnaCastPlayer({ info, userName = "你", aiName = "伴�
     document.addEventListener("visibilitychange", onVisibility);
     void poll();
     return () => { active = false; clearTimeout(timer); document.removeEventListener("visibilitychange", onVisibility); };
-  }, [mediaUrl]);
+  }, [mediaUrl, isManualWebFallback]);
 
   // StrictMode 重订阅复用同一个启动请求；仅当前媒体的结果可更新界面。
   const launchNativePlayer = useEffectEvent((uri) => {
@@ -677,7 +678,7 @@ export default function DlnaCastPlayer({ info, userName = "你", aiName = "伴�
     return DlnaReceiver.launchPlayer({ uri, title, userName, aiName });
   });
   useEffect(() => {
-    if (!mediaUrl || manualMedia?.webFallback) return;
+    if (!mediaUrl || isManualWebFallback) return;
     let active = true;
     if (launchedRef.current?.uri !== mediaUrl || launchedRef.current?.attempt !== launchAttempt) {
       launchedRef.current = { uri: mediaUrl, attempt: launchAttempt, promise: Promise.resolve().then(() => launchNativePlayer(mediaUrl)) };
@@ -688,7 +689,7 @@ export default function DlnaCastPlayer({ info, userName = "你", aiName = "伴�
       if (active) setLaunchResult({ uri: mediaUrl, attempt: launchAttempt, ok: false });
     });
     return () => { active = false; };
-  }, [mediaUrl, launchAttempt]);
+  }, [mediaUrl, launchAttempt, isManualWebFallback]);
 
   async function handleExtract() {
     const url = urlInput.trim();

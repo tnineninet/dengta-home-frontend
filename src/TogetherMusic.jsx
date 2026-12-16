@@ -129,8 +129,9 @@ export default function TogetherMusic({ visualPreview = false, session, busy = f
   const RANDOM_PLAY_KEY = `dengta_random_play_enabled:${accountScope || "guest"}`;
   const [randomPlayEnabled, setRandomPlayEnabled] = useState(() => {
     try {
-      return window.localStorage.getItem(RANDOM_PLAY_KEY) === "1" ||
-        window.localStorage.getItem("dengta_random_play_enabled") === "1";
+      const scoped = window.localStorage.getItem(RANDOM_PLAY_KEY);
+      if (scoped !== null) return scoped === "1";
+      return window.localStorage.getItem("dengta_random_play_enabled") === "1";
     } catch {
       return false;
     }
@@ -276,14 +277,45 @@ export default function TogetherMusic({ visualPreview = false, session, busy = f
     audio.currentTime = card.positionSeconds;
   };
 
-  const rememberPlaylist = (next) => {
+  const rememberPlaylist = useCallback((next) => {
     if (!next?.id) return;
     setLoadedPlaylists((current) => {
       const updated = { ...current, [next.id]: next };
       loadedPlaylistsRef.current = updated;
       return updated;
     });
-  };
+  }, []);
+
+  const selectPlaylist = useCallback(async (id) => {
+    const selection = ++playlistSelectionRef.current;
+    const token = musicScope.capture();
+    if (!id) {
+      selectedPlaylistIdRef.current = "";
+      setPlaylist(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const next = await getMusicPlaylist(id, musicRequestOptions());
+      if (!mountedRef.current || !musicScope.current(token) || selection !== playlistSelectionRef.current) return;
+      selectedPlaylistIdRef.current = next.id;
+      setPlaylist(next);
+      rememberPlaylist(next);
+      setLocalIndex(0);
+      setPosition(0);
+      setStatus(`${next.name} · ${next.itemCount} 首`);
+    } catch (caught) {
+      if (mountedRef.current && musicScope.current(token) && selection === playlistSelectionRef.current) {
+        setError(musicErrorMessage(caught, "歌单暂时无法读取，请刷新重试。"));
+      }
+    } finally {
+      if (mountedRef.current && musicScope.current(token) && selection === playlistSelectionRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [musicRequestOptions, musicScope, rememberPlaylist]);
 
   const loadQueuePlaylists = useCallback(async (nextQueue, preferredPlaylist = null) => {
     const ids = new Set((nextQueue?.items || []).map((entry) => entry.playlistId).filter(Boolean));
@@ -391,7 +423,7 @@ export default function TogetherMusic({ visualPreview = false, session, busy = f
       musicScope.finish(token);
       if (musicScope.current(token)) { setLoading(false); setRefreshing(false); }
     }
-  }, [musicScope, visualPreview]);
+  }, [musicScope, selectPlaylist, visualPreview]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -408,7 +440,7 @@ export default function TogetherMusic({ visualPreview = false, session, busy = f
       if (!cancelled) setError(caught?.message || "本场歌曲暂时无法读取。");
     });
     return () => { cancelled = true; };
-  }, [active, session?.musicPlaylistId, musicRequestOptions]);
+  }, [active, session?.musicPlaylistId, musicRequestOptions, rememberPlaylist]);
 
 
   useEffect(() => {
@@ -510,32 +542,6 @@ export default function TogetherMusic({ visualPreview = false, session, busy = f
       });
     }
     return true;
-  };
-
-  const selectPlaylist = async (id) => {
-    const selection = ++playlistSelectionRef.current;
-    if (!id) {
-      selectedPlaylistIdRef.current = "";
-      setPlaylist(null);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError("");
-    try {
-      const next = await getMusicPlaylist(id, musicRequestOptions());
-      if (!mountedRef.current || selection !== playlistSelectionRef.current) return;
-      selectedPlaylistIdRef.current = next.id;
-      setPlaylist(next);
-      rememberPlaylist(next);
-      setLocalIndex(0);
-      setPosition(0);
-      setStatus(`${next.name} · ${next.itemCount} 首`);
-    } catch (caught) {
-      if (mountedRef.current && selection === playlistSelectionRef.current) setError(musicErrorMessage(caught, "歌单暂时无法读取，请刷新重试。"));
-    } finally {
-      if (mountedRef.current && selection === playlistSelectionRef.current) setLoading(false);
-    }
   };
 
   const advance = async (userInitiated = true) => {

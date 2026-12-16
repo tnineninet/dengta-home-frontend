@@ -973,7 +973,6 @@ export default function LivePerceptionBar({
       clearSiriWakeWindow,
       isNative,
       onNotice,
-      onTranscript,
       startVadMicStream,
       stopMic,
       updatePrefs,
@@ -1187,8 +1186,9 @@ export default function LivePerceptionBar({
   }, []);
 
   // Expose imperative capture bridge to App.jsx sendMessage()
+  const hasRegisterController = typeof onRegisterController === "function";
   useEffect(() => {
-    if (typeof onRegisterController !== "function") return undefined;
+    if (!hasRegisterController) return undefined;
     const api = {
       async collectTurnVisuals({ maxExtra = 2, wakeWordTriggered = false } = {}) {
         const files = [];
@@ -1282,6 +1282,7 @@ export default function LivePerceptionBar({
     activityLive,
     cameraLive,
     captureScreenEvidenceNow,
+    hasRegisterController,
     isNative,
     micLive,
     screenLive,

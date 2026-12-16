@@ -45,7 +45,6 @@ export function SmartTooltip({
   const dismiss = useDismiss(floating.context);
   const role = useRole(floating.context, { role: "tooltip" });
   const { getReferenceProps, getFloatingProps } = useInteractions([hover, focus, dismiss, role]);
-  // eslint-disable-next-line react-hooks/refs -- Floating UI exposes callback ref setters on floating.refs
   const { setReference, setFloating } = floating.refs;
 
   return (
@@ -100,7 +99,6 @@ export function SmartHoverCard({
   const dismiss = useDismiss(floating.context);
   const role = useRole(floating.context, { role: "dialog" });
   const { getReferenceProps, getFloatingProps } = useInteractions([hover, focus, dismiss, role]);
-  // eslint-disable-next-line react-hooks/refs -- Floating UI exposes callback ref setters on floating.refs
   const { setReference, setFloating } = floating.refs;
 
   return (
@@ -149,7 +147,6 @@ export function GlobalHoverTooltipLayer() {
     whileElementsMounted: autoUpdate,
     middleware: [offset(10), flip({ padding: 10 }), shift({ padding: 10 }), arrow({ element: arrowEl })],
   });
-  // eslint-disable-next-line react-hooks/refs -- Floating UI exposes callback ref setters on floating.refs
   const { setReference, setFloating } = floating.refs;
 
   useEffect(() => {

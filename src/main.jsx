@@ -239,7 +239,8 @@ createRoot(document.getElementById("root")).render(
   </StrictMode>,
 );
 
-if (import.meta.env.PROD && "serviceWorker" in navigator) {
+const isNativeCapacitor = Boolean(window.Capacitor?.isNativePlatform?.());
+if (import.meta.env.PROD && !isNativeCapacitor && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js").catch((error) => {
       console.warn("Service Worker 注册失败：", error);
@@ -251,7 +252,15 @@ if (import.meta.env.PROD && "serviceWorker" in navigator) {
     .then((registrations) =>
       Promise.all(registrations.map((registration) => registration.unregister())),
     )
+    .then(() => {
+      if (isNativeCapacitor && "caches" in window) {
+        return caches
+          .keys()
+          .then((keys) => Promise.all(keys.map((key) => caches.delete(key))));
+      }
+      return undefined;
+    })
     .catch(() => {
-      // 开发环境清理失败不会影响页面调试。
+      // 开发或原生壳清理失败不会影响页面运行。
     });
 }

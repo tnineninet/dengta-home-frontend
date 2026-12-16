@@ -1,6 +1,13 @@
 export const MESSAGE_REFERENCE_FIELD = "message_reference";
 export const MESSAGE_REFERENCE_TEXT_LIMIT = 600;
+import { authSession } from "./auth-session.js";
+
 export const MESSAGE_REFERENCE_CACHE_KEY = "dengta_message_references_v1";
+
+function scopedReferenceCacheKey() {
+  const uid = String(authSession?.getSnapshot?.()?.user?.id || "").trim();
+  return uid ? `${MESSAGE_REFERENCE_CACHE_KEY}:${uid}` : MESSAGE_REFERENCE_CACHE_KEY;
+}
 
 const MESSAGE_REFERENCE_CACHE_LIMIT = 500;
 const MESSAGE_REFERENCE_ID_LIMIT = 19;
@@ -148,7 +155,7 @@ function cacheEntryKey(sessionId, messageId) {
 function readReferenceCache(storage = globalThis.localStorage) {
   try {
     const parsed = JSON.parse(
-      storage?.getItem(MESSAGE_REFERENCE_CACHE_KEY) || "{}",
+      storage?.getItem(scopedReferenceCacheKey()) || "{}",
     );
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? parsed
@@ -160,6 +167,7 @@ function readReferenceCache(storage = globalThis.localStorage) {
 
 function writeReferenceCache(cache, storage = globalThis.localStorage) {
   try {
+    const key = scopedReferenceCacheKey();
     const entries = Object.entries(cache)
       .filter(([, item]) => normalizeMessageReference(item?.reference))
       .sort(
@@ -169,11 +177,11 @@ function writeReferenceCache(cache, storage = globalThis.localStorage) {
       .slice(0, MESSAGE_REFERENCE_CACHE_LIMIT);
     if (entries.length > 0) {
       storage?.setItem(
-        MESSAGE_REFERENCE_CACHE_KEY,
+        key,
         JSON.stringify(Object.fromEntries(entries)),
       );
     } else {
-      storage?.removeItem(MESSAGE_REFERENCE_CACHE_KEY);
+      storage?.removeItem(key);
     }
   } catch {
     // The server contract still carries the snapshot when device storage fails.

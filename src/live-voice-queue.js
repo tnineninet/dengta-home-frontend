@@ -28,9 +28,12 @@ const SILENT_UNLOCK_WAV_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
 let sharedUnlockedAudio = null;
+let audioUnlocked = false;
+let playingSharedAudio = false;
 
 export function unlockLiveAudioOutput() {
   if (typeof globalThis.Audio !== "function") return null;
+  if (audioUnlocked || playingSharedAudio) return sharedUnlockedAudio;
   try {
     if (!sharedUnlockedAudio) {
       sharedUnlockedAudio = new globalThis.Audio();
@@ -42,6 +45,8 @@ export function unlockLiveAudioOutput() {
     if (playPromise && typeof playPromise.then === "function") {
       playPromise
         .then(() => {
+          audioUnlocked = true;
+          if (playingSharedAudio) return;
           try {
             sharedUnlockedAudio.pause?.();
             sharedUnlockedAudio.muted = false;
@@ -51,9 +56,12 @@ export function unlockLiveAudioOutput() {
           }
         })
         .catch(() => {
-          if (sharedUnlockedAudio) sharedUnlockedAudio.muted = false;
+          if (sharedUnlockedAudio && !playingSharedAudio) {
+            sharedUnlockedAudio.muted = false;
+          }
         });
     } else {
+      audioUnlocked = true;
       sharedUnlockedAudio.muted = false;
     }
     return sharedUnlockedAudio;
@@ -247,12 +255,16 @@ export async function requestLiveTranscribeAudio(
     throw new Error("当前环境无法上传语音转写。");
   }
   const controller = new AbortController();
+  let timedOut = false;
   const onAbort = () => controller.abort();
   if (signal) {
     if (signal.aborted) controller.abort();
     else signal.addEventListener("abort", onAbort, { once: true });
   }
-  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   try {
     const authContext = await authSession?.getRequestContext?.();
     const formData = new FormData();
@@ -273,12 +285,22 @@ export async function requestLiveTranscribeAudio(
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
+      const errCode = String(payload?.code || payload?.error_code || "").trim();
+      if (
+        response.status === 401 &&
+        (!errCode ||
+          errCode === "invalid_session" ||
+          errCode === "authentication_required" ||
+          errCode === "token_expired")
+      ) {
+        authSession?.invalidateSession?.();
+      }
       const err = new Error(
         String(payload?.message || "").trim() ||
           `语音识别失败（HTTP ${response.status}）`,
       );
       err.status = response.status;
-      err.code = payload?.code || payload?.error_code || "";
+      err.code = errCode;
       throw err;
     }
     const transcript = String(payload?.transcript || "").trim();
@@ -294,6 +316,14 @@ export async function requestLiveTranscribeAudio(
       confidence: Number(payload?.confidence) || 0,
       sttMs: Number(payload?.stt_ms) || 0,
     };
+  } catch (caught) {
+    if (timedOut && !signal?.aborted) {
+      const timeoutErr = new Error("语音识别等待超时，请重试或检查网络。");
+      timeoutErr.code = "request_timeout";
+      timeoutErr.status = 504;
+      throw timeoutErr;
+    }
+    throw caught;
   } finally {
     globalThis.clearTimeout(timer);
     signal?.removeEventListener?.("abort", onAbort);
@@ -318,12 +348,16 @@ export async function requestLiveTtsAudio(
     throw new Error("当前环境无法请求语音合成。");
   }
   const controller = new AbortController();
+  let timedOut = false;
   const onAbort = () => controller.abort();
   if (signal) {
     if (signal.aborted) controller.abort();
     else signal.addEventListener("abort", onAbort, { once: true });
   }
-  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   try {
     const authContext = await authSession?.getRequestContext?.();
     const response = await fetchImpl(`${API_BASE_URL}/voice/live-tts`, {
@@ -347,14 +381,26 @@ export async function requestLiveTtsAudio(
     });
     if (!response.ok) {
       let detail = "";
+      let errCode = "";
       try {
         const payload = await response.json();
         detail = String(payload?.message || "").trim();
+        errCode = String(payload?.code || payload?.error_code || "").trim();
       } catch {
         // Ignore non-JSON error body.
       }
+      if (
+        response.status === 401 &&
+        (!errCode ||
+          errCode === "invalid_session" ||
+          errCode === "authentication_required" ||
+          errCode === "token_expired")
+      ) {
+        authSession?.invalidateSession?.();
+      }
       const err = new Error(detail || `语音合成失败（HTTP ${response.status}）`);
       err.status = response.status;
+      err.code = errCode;
       throw err;
     }
     const blob = await response.blob();
@@ -366,6 +412,14 @@ export async function requestLiveTtsAudio(
       provider: response.headers?.get?.("X-DengTa-Voice-Provider") || "edge-neural",
       model: response.headers?.get?.("X-DengTa-Voice-Model") || "",
     };
+  } catch (caught) {
+    if (timedOut && !signal?.aborted) {
+      const timeoutErr = new Error("语音合成等待超时，请稍后再试。");
+      timeoutErr.code = "request_timeout";
+      timeoutErr.status = 504;
+      throw timeoutErr;
+    }
+    throw caught;
   } finally {
     globalThis.clearTimeout(timer);
     signal?.removeEventListener?.("abort", onAbort);
@@ -384,8 +438,10 @@ function defaultPlayAudioBlob(
     const url = URLImpl.createObjectURL(blob);
     const useShared = AudioImpl === globalThis.Audio && sharedUnlockedAudio;
     const audio = useShared ? sharedUnlockedAudio : new AudioImpl();
+    if (useShared) playingSharedAudio = true;
     let settled = false;
     const cleanup = () => {
+      if (useShared) playingSharedAudio = false;
       audio.onended = null;
       audio.onerror = null;
       signal?.removeEventListener?.("abort", onAbort);

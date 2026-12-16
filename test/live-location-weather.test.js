@@ -229,7 +229,7 @@ test("AmbientContextBadge controlRef manual city sync + CompanionStatus live wea
           controlRef,
           onStatusChange: (live) => { latestLive = live; },
           onLocationSynced: () => { syncedCount += 1; },
-          onLoadWeather: async ({ latitude, longitude }) => ({
+          onLoadWeather: async ({ latitude }) => ({
             temperatureC: 19.2,
             weatherCode: 61,
             timeZone: "Asia/Tokyo",

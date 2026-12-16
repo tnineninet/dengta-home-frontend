@@ -320,7 +320,7 @@ export default function Nursery({ aiName = "伴侣", onNotice, visualPreview = f
         }
       }
     },
-    [isCurrent],
+    [isCurrent, visualPreview],
   );
 
   useEffect(() => {

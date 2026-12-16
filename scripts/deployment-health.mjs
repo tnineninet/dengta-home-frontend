@@ -2,19 +2,59 @@ import tls from "node:tls";
 
 const FEED = "https://www.dengtahome.com/updates/android.json";
 const BACKEND = "https://dengta-home-backend-rkmq.onrender.com/health";
+const BACKEND_DB = "https://dengta-home-backend-rkmq.onrender.com/health/database";
 const SITE = "https://www.dengtahome.com/";
 const PWA_MANIFEST = "https://www.dengtahome.com/manifest.webmanifest";
 const SERVICE_WORKER = "https://www.dengtahome.com/sw.js";
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 
-async function head(url) {
-  const response = await fetch(url, { method: "HEAD", redirect: "follow" });
-  return {
-    ok: response.ok,
-    status: response.status,
-    url: response.url,
-    length: Number(response.headers.get("content-length") || 0),
-    type: response.headers.get("content-type") || "",
-  };
+async function fetchWithRetry(url, options = {}, { timeoutMs = 20_000, retries = 2, delayMs = 2500 } = {}) {
+  let lastError = null;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        ...options,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!RETRYABLE_STATUSES.has(response.status) || attempt === retries) {
+        return response;
+      }
+      await response.body?.cancel?.().catch(() => {});
+    } catch (error) {
+      lastError = error;
+      if (attempt === retries) throw error;
+    }
+    await new Promise((r) => setTimeout(r, delayMs * (attempt + 1)));
+  }
+  throw lastError || new Error(`fetch failed for ${url}`);
+}
+
+async function headApk(url) {
+  const response = await fetchWithRetry(url, { method: "HEAD", redirect: "follow" }, { timeoutMs: 25_000, retries: 2 });
+  let length = Number(response.headers.get("content-length") || 0);
+  let type = response.headers.get("content-type") || "";
+  let finalUrl = response.url;
+  let ok = response.ok;
+  let status = response.status;
+  if ((!ok || length <= 0) && status !== 404) {
+    const ranged = await fetchWithRetry(
+      url,
+      { method: "GET", headers: { Range: "bytes=0-0" }, redirect: "follow" },
+      { timeoutMs: 25_000, retries: 1 },
+    );
+    await ranged.body?.cancel?.().catch(() => {});
+    ok = ranged.ok || ranged.status === 206;
+    status = ranged.status;
+    finalUrl = ranged.url || finalUrl;
+    type = ranged.headers.get("content-type") || type;
+    const rangeHdr = ranged.headers.get("content-range") || "";
+    const match = /\/(\d+)$/.exec(rangeHdr);
+    if (match) length = Number(match[1]);
+    else if (Number(ranged.headers.get("content-length") || 0) > 1) {
+      length = Number(ranged.headers.get("content-length") || 0);
+    }
+  }
+  return { ok, status, url: finalUrl, length, type };
 }
 
 async function certExpiry(hostname) {
@@ -43,9 +83,9 @@ async function certExpiry(hostname) {
 
 async function main() {
   const checkedAt = new Date().toISOString();
-  const result = { checkedAt, site: null, pwa: null, feed: null, apk: null, backend: null, errors: [] };
+  const result = { checkedAt, site: null, pwa: null, feed: null, apk: null, backend: null, backendDatabase: null, warnings: [], errors: [] };
   try {
-    const response = await fetch(SITE, { cache: "no-store" });
+    const response = await fetchWithRetry(SITE, { cache: "no-store" });
     const html = await response.text();
     result.site = { status: response.status, bytes: Buffer.byteLength(html), hasRoot: html.includes('id="root"'), assets: { checked: 0, failed: [] } };
     if (!response.ok) result.errors.push(`site HTTP ${response.status}`);
@@ -56,8 +96,15 @@ async function main() {
       if (assetUrl.hostname !== new URL(SITE).hostname) continue;
       result.site.assets.checked += 1;
       try {
-        const assetResponse = await fetch(assetUrl, { method: "HEAD" });
-        if (!assetResponse.ok) result.site.assets.failed.push(`${assetUrl.pathname} HTTP ${assetResponse.status}`);
+        const assetResponse = await fetchWithRetry(assetUrl, { method: "HEAD" }, { timeoutMs: 15_000, retries: 1 });
+        const ct = String(assetResponse.headers.get("content-type") || "").toLowerCase();
+        const isJs = assetUrl.pathname.endsWith(".js");
+        const isCss = assetUrl.pathname.endsWith(".css");
+        if (!assetResponse.ok) {
+          result.site.assets.failed.push(`${assetUrl.pathname} HTTP ${assetResponse.status}`);
+        } else if ((isJs && !ct.includes("javascript")) || (isCss && !ct.includes("css"))) {
+          result.site.assets.failed.push(`${assetUrl.pathname} unexpected content-type ${ct || "missing"}`);
+        }
       } catch (error) {
         result.site.assets.failed.push(`${assetUrl.pathname} ${error.message}`);
       }
@@ -68,8 +115,8 @@ async function main() {
   }
   try {
     const [manifestResponse, swResponse] = await Promise.all([
-      fetch(PWA_MANIFEST, { cache: "no-store" }),
-      fetch(SERVICE_WORKER, { cache: "no-store" }),
+      fetchWithRetry(PWA_MANIFEST, { cache: "no-store" }),
+      fetchWithRetry(SERVICE_WORKER, { cache: "no-store" }),
     ]);
     const manifest = await manifestResponse.json().catch(() => null);
     const sw = await swResponse.text();
@@ -106,7 +153,7 @@ async function main() {
     result.errors.push(`pwa: ${error.message}`);
   }
   try {
-    const response = await fetch(`${FEED}?ts=${Date.now()}`, { cache: "no-store" });
+    const response = await fetchWithRetry(`${FEED}?ts=${Date.now()}`, { cache: "no-store" });
     if (!response.ok) throw new Error(`feed HTTP ${response.status}`);
     result.feed = await response.json();
     if (result.feed?.schema_version !== 1) throw new Error("feed schema_version is not 1");
@@ -129,7 +176,7 @@ async function main() {
   try {
     const apkUrl = result.feed?.latest?.apk_url;
     if (!apkUrl) throw new Error("feed has no apk_url");
-    result.apk = await head(apkUrl);
+    result.apk = await headApk(apkUrl);
     if (!result.apk.ok) result.errors.push(`apk HTTP ${result.apk.status}`);
     const expectedSize = Number(result.feed?.latest?.size_bytes);
     if (Number.isSafeInteger(expectedSize) && expectedSize > 0 && result.apk.length !== expectedSize) {
@@ -146,16 +193,45 @@ async function main() {
     result.errors.push(`apk: ${error.message}`);
   }
   try {
-    const response = await fetch(BACKEND, { cache: "no-store" });
-    result.backend = { status: response.status, body: await response.json().catch(() => null) };
+    const t0 = Date.now();
+    const response = await fetchWithRetry(BACKEND, { cache: "no-store" }, { timeoutMs: 45_000, retries: 2, delayMs: 4000 });
+    result.backend = {
+      status: response.status,
+      latencyMs: Date.now() - t0,
+      body: await response.json().catch(() => null),
+    };
     if (!response.ok) result.errors.push(`backend HTTP ${response.status}`);
     if (!result.backend.body || typeof result.backend.body !== "object") {
       result.errors.push("backend health body is not JSON");
-    } else if (!result.backend.body.revision) {
-      result.errors.push("backend health is missing revision");
+    } else {
+      if (result.backend.body.ok !== true) {
+        result.errors.push("backend health ok is not true");
+      }
+      if (!result.backend.body.revision) {
+        result.errors.push("backend health is missing revision");
+      }
     }
   } catch (error) {
     result.errors.push(`backend: ${error.message}`);
+  }
+  try {
+    const dbResp = await fetchWithRetry(BACKEND_DB, { cache: "no-store" }, { timeoutMs: 25_000, retries: 2, delayMs: 3000 });
+    const dbBody = await dbResp.json().catch(() => null);
+    const dbReason = String(dbBody?.reason || "").trim() || null;
+    result.backendDatabase = {
+      status: dbResp.status,
+      ok: Boolean(dbResp.ok && dbBody?.ok === true),
+      reason: dbReason,
+    };
+    if (!result.backendDatabase.ok) {
+      if (dbReason === "quota_exceeded" && process.env.STRICT_DB_HEALTH !== "1") {
+        result.warnings.push(`backend database quota_exceeded (HTTP ${dbResp.status})`);
+      } else {
+        result.errors.push(`backend database health HTTP ${dbResp.status}${dbReason ? ` (${dbReason})` : ""}`);
+      }
+    }
+  } catch (error) {
+    result.errors.push(`backend database: ${error.message}`);
   }
   result.certs = { site: null, backend: null, apk: null };
   for (const [key, hostname] of [["site", "www.dengtahome.com"], ["backend", "dengta-home-backend-rkmq.onrender.com"]]) {
@@ -169,10 +245,13 @@ async function main() {
     }
   }
   try {
-    const apkHostname = new URL(result.feed?.latest?.apk_url).hostname;
-    result.certs.apk = await certExpiry(apkHostname);
-    if (result.certs.apk.daysRemaining < 14) {
-      result.errors.push(`apk certificate expires in ${result.certs.apk.daysRemaining} days`);
+    const targetApkUrl = result.apk?.url || result.feed?.latest?.apk_url;
+    if (targetApkUrl) {
+      const apkHostname = new URL(targetApkUrl).hostname;
+      result.certs.apk = await certExpiry(apkHostname);
+      if (result.certs.apk.daysRemaining < 14) {
+        result.errors.push(`apk certificate expires in ${result.certs.apk.daysRemaining} days`);
+      }
     }
   } catch (error) {
     result.errors.push(`apk certificate: ${error.message}`);
@@ -189,7 +268,11 @@ async function main() {
     feedApkUrl: result.feed?.latest?.apk_url || null,
     apkBytes: result.apk?.length || null,
     backendRevision: result.backend?.body?.revision || null,
-    backendStatus: result.backend?.body?.status || null,
+    backendLatencyMs: result.backend?.latencyMs ?? null,
+    backendStatus: result.backend?.body?.ok === true ? "ok" : null,
+    backendDatabaseOk: result.backendDatabase?.ok ?? false,
+    backendDatabaseReason: result.backendDatabase?.reason || null,
+    warningCount: result.warnings.length,
     siteCertDays: result.certs?.site?.daysRemaining ?? null,
     backendCertDays: result.certs?.backend?.daysRemaining ?? null,
     apkCertDays: result.certs?.apk?.daysRemaining ?? null,

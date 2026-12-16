@@ -12,11 +12,17 @@ import {
   listNeteaseQrPlaylists,
 } from "./netease-qr-login.js";
 import { readNeteaseCookieSession } from "./music-listening.js";
+import { authSession } from "./auth-session.js";
 
 const POLL_INTERVAL_MS = 3_000;
-const QR_STORAGE_KEY = "dengta:netease:pending_qr:v1";
+const QR_STORAGE_KEY_PREFIX = "dengta:netease:pending_qr:v1";
 const QR_MAX_AGE_MS = 4.5 * 60 * 1000;
 const QR_RISK_BLOCK_CODES = new Set([-462, -460, 8820, 8821]);
+
+function scopedQrStorageKey() {
+  const uid = String(authSession?.getSnapshot?.()?.user?.id || "").trim();
+  return uid ? `${QR_STORAGE_KEY_PREFIX}:${uid}` : `${QR_STORAGE_KEY_PREFIX}:anon`;
+}
 
 function isQrRiskBlocked(result) {
   if (!result) return false;
@@ -31,12 +37,13 @@ function pickError(caught) {
 
 function readPendingQr() {
   try {
-    const raw = window.sessionStorage?.getItem(QR_STORAGE_KEY);
+    const key = scopedQrStorageKey();
+    const raw = window.sessionStorage?.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed?.key || !parsed?.qrContent || !Number.isFinite(parsed.startedAt)) return null;
     if (Date.now() - parsed.startedAt > QR_MAX_AGE_MS) {
-      window.sessionStorage?.removeItem(QR_STORAGE_KEY);
+      window.sessionStorage?.removeItem(key);
       return null;
     }
     return parsed;
@@ -47,8 +54,9 @@ function readPendingQr() {
 
 function writePendingQr(entry) {
   try {
-    if (!entry) window.sessionStorage?.removeItem(QR_STORAGE_KEY);
-    else window.sessionStorage?.setItem(QR_STORAGE_KEY, JSON.stringify(entry));
+    const key = scopedQrStorageKey();
+    if (!entry) window.sessionStorage?.removeItem(key);
+    else window.sessionStorage?.setItem(key, JSON.stringify(entry));
   } catch {
     // Ignore restricted storage contexts.
   }
@@ -139,17 +147,24 @@ export default function NeteaseQrLogin({
     }
   }, [inline, onConnected, stopPolling]);
 
+  const hasNativeCookieLogin = Boolean(onNativeCookieLogin);
+  const mountedRef = useRef(true);
+  const pollCountRef = useRef(0);
+  const resumeTimersRef = useRef([]);
+
   const pollOnce = useCallback(async ({ key, attempt, manual = false } = {}) => {
     const targetKey = key || activeKeyRef.current;
-    if (!targetKey) return;
+    if (!targetKey || !mountedRef.current) return;
     if (attempt !== undefined && attempt !== loginAttemptRef.current) return;
-    if (pollInFlightRef.current && !manual) return;
+    if (pollCountRef.current > 0 && !manual) return;
 
+    pollCountRef.current += 1;
     pollInFlightRef.current = true;
     if (manual) setCheckingNow(true);
     try {
       const result = await checkNeteaseQrLogin(targetKey);
       if (attempt !== undefined && attempt !== loginAttemptRef.current) return;
+      if (!mountedRef.current) return;
       const riskBlocked = isQrRiskBlocked(result);
       const effectiveStatus = riskBlocked ? "risk_blocked" : result?.status;
       const statusNames = {
@@ -167,6 +182,7 @@ export default function NeteaseQrLogin({
 
       if (effectiveStatus === "confirmed") {
         const next = result.connection || (await fetchUnifiedConnection());
+        if (!mountedRef.current) return;
         applyConfirmedConnection(next?.connected ? next : { connected: true, nickname: "", uid: "" });
         return;
       }
@@ -178,6 +194,7 @@ export default function NeteaseQrLogin({
       if (effectiveStatus === "expired") {
         // 800 可能是上一轮已经确认成功导致 key 消费完毕，先核对真实登录态再判定过期！
         const liveStatus = await fetchUnifiedConnection();
+        if (!mountedRef.current) return;
         if (liveStatus.connected) {
           applyConfirmedConnection(liveStatus);
           return;
@@ -191,6 +208,7 @@ export default function NeteaseQrLogin({
       }
       if (effectiveStatus === "risk_blocked") {
         const liveStatus = await fetchUnifiedConnection();
+        if (!mountedRef.current) return;
         if (liveStatus.connected) {
           applyConfirmedConnection(liveStatus);
           return;
@@ -201,7 +219,7 @@ export default function NeteaseQrLogin({
         writePendingQr(null);
         setQrStatus("risk_blocked");
         setFeedback(
-          onNativeCookieLogin
+          hasNativeCookieLogin
             ? `网易云风控拦截了云端服务器扫码（code ${result?.raw_code ?? -462}）。请直接点上方「App 内一键登录（免风控）」用手机本机网络登录，100% 自动同步！`
             : (result?.message || "云端扫码被网易云风控拦截（code -462）。") +
                 " 请改用手机 App 内置浏览器一键登录或稍后重试。",
@@ -211,6 +229,7 @@ export default function NeteaseQrLogin({
       if (manual) {
         // 用户主动点击“我已扫码”或切回前台时，同时核对已有登录态避免漏抓。
         const liveStatus = await fetchUnifiedConnection();
+        if (!mountedRef.current) return;
         if (liveStatus.connected) {
           applyConfirmedConnection(liveStatus);
           return;
@@ -219,8 +238,10 @@ export default function NeteaseQrLogin({
       }
       setQrStatus("waiting");
     } catch (caught) {
+      if (!mountedRef.current) return;
       // 网络刚从后台恢复时可能短时报错，兜底查一次登录态，绝不中断轮询。
       const liveStatus = await fetchUnifiedConnection().catch(() => ({ connected: false }));
+      if (!mountedRef.current) return;
       if (liveStatus.connected) {
         applyConfirmedConnection(liveStatus);
         return;
@@ -234,10 +255,11 @@ export default function NeteaseQrLogin({
         setError(pickError(caught));
       }
     } finally {
-      pollInFlightRef.current = false;
-      if (manual) setCheckingNow(false);
+      pollCountRef.current = Math.max(0, pollCountRef.current - 1);
+      pollInFlightRef.current = pollCountRef.current > 0;
+      if (manual && mountedRef.current) setCheckingNow(false);
     }
-  }, [applyConfirmedConnection, stopPolling]);
+  }, [applyConfirmedConnection, hasNativeCookieLogin, stopPolling]);
 
   const beginPollingForKey = useCallback((key, attempt) => {
     activeKeyRef.current = key;
@@ -356,29 +378,40 @@ export default function NeteaseQrLogin({
       }
       setLastPollLine("欢迎回来！正在同步网易云登录态…");
       void pollOnce({ key, manual: true });
-      window.setTimeout(() => {
-        if (activeKeyRef.current === key) void pollOnce({ key, manual: false });
+      const t1 = window.setTimeout(() => {
+        if (mountedRef.current && activeKeyRef.current === key) void pollOnce({ key, manual: false });
       }, 1500);
-      window.setTimeout(() => {
-        if (activeKeyRef.current === key) void pollOnce({ key, manual: false });
+      const t2 = window.setTimeout(() => {
+        if (mountedRef.current && activeKeyRef.current === key) void pollOnce({ key, manual: false });
       }, 4000);
+      resumeTimersRef.current.push(t1, t2);
     };
     const doc = typeof document !== "undefined" ? document : null;
     const win = typeof window !== "undefined" ? window : null;
     doc?.addEventListener?.("visibilitychange", onForegroundResume);
     win?.addEventListener?.("pageshow", onForegroundResume);
     win?.addEventListener?.("focus", onForegroundResume);
+    let disposed = false;
     let capHandle = null;
     if (Capacitor?.isNativePlatform?.()) {
       Promise.resolve(
         CapacitorApp.addListener("appStateChange", ({ isActive }) => {
-          if (isActive) onForegroundResume();
+          if (isActive && !disposed) onForegroundResume();
         }),
       )
-        .then((handle) => { capHandle = handle; })
+        .then((handle) => {
+          if (disposed) {
+            handle?.remove?.();
+          } else {
+            capHandle = handle;
+          }
+        })
         .catch(() => {});
     }
     return () => {
+      disposed = true;
+      for (const tid of resumeTimersRef.current) window.clearTimeout(tid);
+      resumeTimersRef.current = [];
       doc?.removeEventListener?.("visibilitychange", onForegroundResume);
       win?.removeEventListener?.("pageshow", onForegroundResume);
       win?.removeEventListener?.("focus", onForegroundResume);
@@ -386,7 +419,12 @@ export default function NeteaseQrLogin({
     };
   }, [applyConfirmedConnection, pollOnce]);
 
+  useEffect(() => {
+    mountedRef.current = true;
+  }, []);
+
   useEffect(() => () => {
+    mountedRef.current = false;
     loginAttemptRef.current += 1;
     stopPolling();
   }, [stopPolling]);

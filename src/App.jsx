@@ -3,6 +3,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -1243,9 +1244,9 @@ function abortChatRequest(requestRef, reason = "cancelled") {
   }
 }
 
-function hydrateSessionChatHistory(messages, sessionId, { persist = true } = {}) {
+function hydrateSessionChatHistory(messages, sessionId, { persist = true, scope } = {}) {
   if (persist && sessionId && Array.isArray(messages)) {
-    writeCachedHistory(sessionId, messages);
+    writeCachedHistory(sessionId, messages, scope);
   }
   return applyStoredMessageReferences(hydrateChatHistory(messages), sessionId);
 }
@@ -1926,6 +1927,9 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   const replyOptionsRequestRef = useRef(0);
   const replyOptionsAutoRef = useRef("");
   const replyAutoOpenEligibleRef = useRef(false);
+  const triggerAutoOpenReplyOptions = useEffectEvent(() => {
+    void openReplyOptions();
+  });
   useEffect(() => {
     setRecentAssistantMessageId("");
     replyAutoOpenEligibleRef.current = false;
@@ -1978,7 +1982,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       }
       replyOptionsAutoRef.current = messageId;
       replyAutoOpenEligibleRef.current = false;
-      void openReplyOptions();
+      triggerAutoOpenReplyOptions();
     }, 900);
     return () => window.clearTimeout(timer);
   }, [messages, isSending, isCompanionResponding, activeSessionId, hasDraftMessage]);
@@ -3459,10 +3463,11 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
 
   useEffect(() => {
     if (!deviceSignalsPluginAvailable()) return undefined;
+    let cancelled = false;
 
     const consumeInjects = async () => {
       const injects = await readPendingDeviceInjects();
-      if (!injects.length) return;
+      if (cancelled || !componentMountedRef.current || !injects.length) return;
       const lines = injects
         .map((inject) => `【设备事件·${inject.tag}】${inject.text}`)
         .join("\n");
@@ -3475,6 +3480,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
 
     const tick = async (trigger) => {
       const signals = await readDeviceSignals();
+      if (cancelled || !componentMountedRef.current) return;
       environmentContextRef.current = mergeDeviceSignalsContext(
         environmentContextRef.current,
         signals,
@@ -3489,7 +3495,7 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         emulator: signals.emulator,
       };
       await reportDeviceState(payload);
-      if (powerEvent) {
+      if (!cancelled && componentMountedRef.current && powerEvent) {
         await reportDeviceState({ ...payload, trigger: "charging" });
       }
     };
@@ -3497,14 +3503,16 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     void consumeInjects();
     void tick("launch");
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void tick("probe");
+      if (!cancelled && document.visibilityState === "visible") void tick("probe");
     }, DEVICE_SIGNALS_REPORT_MS);
     const onVisibility = () => {
+      if (cancelled) return;
       void tick(document.visibilityState === "visible" ? "scene_change" : "scene_change");
       if (document.visibilityState === "visible") void consumeInjects();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
@@ -6546,7 +6554,9 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
       const orderingIntent = /点外卖|叫外卖|点个外卖|帮我点|帮我叫|外卖点单/.test(text);
       if (orderingIntent && !options.takeoutConstraints && takeoutTask?.scope === privateMediaScope && takeoutTask.status === "working") {
         setIsTakeoutOpen(true);
-        setNotice("外卖任务还在处理中。请先查看进度或暂停并核对购物车，再开始新的点餐。");
+        const busyMsg = "外卖任务还在处理中。请先查看进度或暂停并核对购物车，再开始新的点餐。";
+        setNotice(busyMsg);
+        liveHooks?.onError?.(busyMsg);
         return;
       }
       if (orderingIntent && !options.takeoutConstraints) takeoutConstraintsRef.current = null;
@@ -6589,11 +6599,13 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         if (componentMountedRef.current) {
           setIsSending(false);
           setSendPreparationStage("");
-          setNotice(error?.name === "AbortError"
+          const prepMsg = error?.name === "AbortError"
             ? `发送准备已停止，本轮尚未发送。${isGovernanceContinuation ? "请核对授权卡片后再继续。" : preserveComposer ? "临时画面已释放。" : "文字和附件仍保留在输入框中。"}`
             : error?.code === "chat_preparation_settings_unsaved"
               ? "最新角色设置还没有保存成功，这条消息没有发送。请恢复网络后重试。（Code: chat_preparation_settings_unsaved）"
-              : "最新设置或模型未确认，本轮没有发送，请检查设置保存状态后重试。（Code: chat_preparation_failed）");
+              : "最新设置或模型未确认，本轮没有发送，请检查设置保存状态后重试。（Code: chat_preparation_failed）";
+          setNotice(prepMsg);
+          options?.liveStreamHooks?.onError?.(prepMsg);
         }
       }
       return;
@@ -7280,27 +7292,51 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
         chatRequestRef.current = null;
       }
 
-      const history = await apiRequest(
-        `/api/v2/sessions/${sessionId}/messages`,
-        { timeoutMs: 15_000 },
-      );
-      if (activeSessionIdRef.current === sessionId) {
-        messageLoadTokenRef.current += 1;
-        messagesSessionIdRef.current = sessionId;
-        const hydratedMessages = hydrateSessionChatHistory(
-          history.messages,
-          sessionId,
-        );
-        setMessages(
-          hydratedMessages.map((item) =>
-            item.id === completedAssistantMessageId
-              ? attachThinkingTrace(item, streamThinkingRef.current)
-              : item,
-          ),
-        );
+      const syncPostStreamHistory = async () => {
+        try {
+          const history = await apiRequest(
+            `/api/v2/sessions/${sessionId}/messages`,
+            { timeoutMs: 15_000 },
+          );
+          if (
+            !componentMountedRef.current ||
+            settingsSaveScope(authSession.getSnapshot()) !== privateMediaScope
+          ) {
+            return;
+          }
+          if (activeSessionIdRef.current === sessionId) {
+            messageLoadTokenRef.current += 1;
+            messagesSessionIdRef.current = sessionId;
+            const hydratedMessages = hydrateSessionChatHistory(
+              history.messages,
+              sessionId,
+              { scope: privateMediaScope },
+            );
+            setMessages(
+              hydratedMessages.map((item) =>
+                item.id === completedAssistantMessageId
+                  ? attachThinkingTrace(item, streamThinkingRef.current)
+                  : item,
+              ),
+            );
+          }
+          await refreshSessions(activeSessionIdRef.current || sessionId);
+          void refreshComposerHint(sessionId);
+        } catch (syncError) {
+          if (!liveHooks) throw syncError;
+          if (componentMountedRef.current) {
+            setNotice(
+              `AI 回复已经保存，但刷新聊天记录失败：${publicChatErrorMessage(syncError, "请稍后重试。")}`,
+            );
+          }
+        }
+      };
+      if (liveHooks) {
+        // Live Voice must not block Turn 2 behind post-stream HTTP history refresh retries.
+        void syncPostStreamHistory();
+      } else {
+        await syncPostStreamHistory();
       }
-      await refreshSessions(activeSessionIdRef.current || sessionId);
-      void refreshComposerHint(sessionId);
     } catch (error) {
       const publicErrorMessage = publicChatErrorMessage(
         error,

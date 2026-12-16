@@ -1920,7 +1920,8 @@
   height: 72px;
   margin: 3px auto 0;
   place-items: center;
-  overflow: visible;
+  overflow: hidden;
+  border-radius: 36px;
 }
 
 .sun-glass-liquid-color-flow,
@@ -1950,8 +1951,9 @@
 
 .sun-glass-liquid-color-flow {
   top: 17px;
-  left: -30%;
-  width: 96%;
+  left: 6px;
+  right: 6px;
+  width: auto;
   height: 40px;
 }
 
@@ -3606,13 +3608,14 @@
      layer outside the capsule (which caused the old flicker/clipping). Drift
      the gradient inside a full-width layer, and drop the extra shimmer layer. */
   .main-panel.view-chat .sun-glass-liquid-action-stage {
-    overflow: visible !important;
+    overflow: hidden !important;
     border-radius: 34px;
   }
 
   .main-panel.view-chat .sun-glass-liquid-color-flow {
-    left: -8% !important;
-    width: 116% !important;
+    left: 4px !important;
+    right: 4px !important;
+    width: auto !important;
     opacity: 0.92 !important;
     background-size: 180% 100% !important;
     /* Transform-only, continuous drift keeps the rainbow flowing on the
@@ -3857,7 +3860,7 @@
 /* Compact mobile composer: the glass pill was visually wider and taller than
    the message column on 360/390px phones. Keep the same controls and 44px
    hit targets, but give the pill clear side breathing room and a 52px shell. */
-@media (max-width: 820px) {
+@media (min-width: 481px) and (max-width: 820px) {
   .main-panel.view-chat .composer-wrap {
     padding-left: max(20px, env(safe-area-inset-left)) !important;
     padding-right: max(20px, env(safe-area-inset-right)) !important;
@@ -3942,4 +3945,73 @@
 .di-top-capsule-row .di-weather-capsule-btn {
   min-height: 34px !important;
   min-width: 0 !important;
+}
+
+/* Narrow mobile phones (<=480px): give textarea full width on row 1 so 5 circular
+   action buttons never squeeze input down to ~78px with an internal scrollbar. */
+@media (max-width: 480px) {
+  .main-panel.view-chat .composer-wrap {
+    padding-left: max(12px, env(safe-area-inset-left)) !important;
+    padding-right: max(12px, env(safe-area-inset-right)) !important;
+    padding-bottom: max(8px, env(safe-area-inset-bottom)) !important;
+  }
+
+  .main-panel.view-chat .composer,
+  :root[data-dengta-appearance="night"] .main-panel.view-chat .composer {
+    width: calc(
+      100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
+    ) !important;
+    max-width: calc(
+      100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
+    ) !important;
+    height: auto !important;
+    min-height: 98px !important;
+    padding: 8px 10px !important;
+    border-radius: 24px !important;
+    grid-template-columns: 44px minmax(0, 1fr) 44px !important;
+    grid-template-rows: auto 44px !important;
+    column-gap: 8px !important;
+    row-gap: 6px !important;
+  }
+
+  .main-panel.view-chat .composer textarea {
+    grid-column: 1 / -1 !important;
+    grid-row: 1 !important;
+    height: auto !important;
+    min-height: 36px !important;
+    max-height: 92px !important;
+    padding: 6px 6px !important;
+    line-height: 22px !important;
+    overflow-y: auto !important;
+  }
+
+  .main-panel.view-chat .chat-attach-button {
+    grid-column: 1 !important;
+    grid-row: 2 !important;
+    width: 44px !important;
+    height: 44px !important;
+  }
+
+  .main-panel.view-chat .composer-slot-actions {
+    grid-column: 2 !important;
+    grid-row: 2 !important;
+    height: 44px !important;
+    justify-self: start !important;
+    gap: 8px !important;
+  }
+
+  .main-panel.view-chat .send-button {
+    grid-column: 3 !important;
+    grid-row: 2 !important;
+    width: 44px !important;
+    min-width: 44px !important;
+    height: 44px !important;
+  }
+
+  .main-panel.view-chat .sun-glass-liquid-capsule-toggle:not(.has-now-playing) {
+    width: 100% !important;
+    max-width: 236px !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+  }
 }

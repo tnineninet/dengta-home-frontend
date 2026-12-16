@@ -1,5 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
+function scheduleFrame(callback) {
+  if (typeof globalThis.requestAnimationFrame === "function") {
+    return globalThis.requestAnimationFrame(callback);
+  }
+  return globalThis.setTimeout(callback, 16);
+}
+
+function cancelFrame(id) {
+  if (typeof globalThis.cancelAnimationFrame === "function") {
+    globalThis.cancelAnimationFrame(id);
+  } else {
+    globalThis.clearTimeout(id);
+  }
+}
+
 /**
  * Decorative active-item backing. The host container must be position:relative.
  * `activeRef` points at the real active button; aria-current/aria-selected stays
@@ -16,8 +31,6 @@ export default function SlidingIndicator({
   const placedRef = useRef(false);
   const frameRef = useRef(0);
   const lastRef = useRef("");
-  const raf = globalThis.requestAnimationFrame || ((callback) => globalThis.setTimeout(callback, 16));
-  const caf = globalThis.cancelAnimationFrame || globalThis.clearTimeout;
 
   const measure = useCallback(() => {
     const indicator = indicatorRef.current;
@@ -57,7 +70,7 @@ export default function SlidingIndicator({
     if (!placedRef.current) {
       placedRef.current = true;
       indicator.style.transition = "none";
-      raf(() => {
+      scheduleFrame(() => {
         if (indicatorRef.current === indicator) indicator.style.transition = "";
       });
     }
@@ -65,8 +78,8 @@ export default function SlidingIndicator({
   }, [activeRef, containerRef]);
 
   const scheduleMeasure = useCallback(() => {
-    caf(frameRef.current);
-    frameRef.current = raf(measure);
+    cancelFrame(frameRef.current);
+    frameRef.current = scheduleFrame(measure);
   }, [measure]);
 
   useLayoutEffect(() => {
@@ -74,6 +87,7 @@ export default function SlidingIndicator({
   }, [activeKey, revision, scheduleMeasure]);
 
   useEffect(() => {
+    let cancelled = false;
     placedRef.current = false;
     lastRef.current = "";
     scheduleMeasure();
@@ -90,9 +104,12 @@ export default function SlidingIndicator({
     mutation?.observe(container, { attributes: true, childList: true, subtree: true });
     globalThis.window?.addEventListener?.("resize", scheduleMeasure, { passive: true });
     container?.addEventListener("scroll", scheduleMeasure, { passive: true });
-    globalThis.document?.fonts?.ready?.then?.(scheduleMeasure).catch?.(() => {});
+    globalThis.document?.fonts?.ready?.then?.(() => {
+      if (!cancelled) scheduleMeasure();
+    }).catch?.(() => {});
     return () => {
-      caf(frameRef.current);
+      cancelled = true;
+      cancelFrame(frameRef.current);
       observer?.disconnect();
       mutation?.disconnect();
       globalThis.window?.removeEventListener?.("resize", scheduleMeasure);

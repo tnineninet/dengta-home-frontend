@@ -15,11 +15,17 @@ if (!token) {
   process.exit(2);
 }
 
-const api = async (method, pathname) => {
+const api = async (method, pathname, attempt = 0) => {
   const response = await fetch(`https://api.vercel.com${pathname}`, {
     method,
     headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(15_000),
   });
+  if (response.status === 429 && attempt < 3) {
+    const retrySec = Math.min(30, Math.max(2, Number(response.headers.get("retry-after") || 3)));
+    await new Promise((r) => setTimeout(r, retrySec * 1000));
+    return api(method, pathname, attempt + 1);
+  }
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(`${method} ${pathname}: HTTP ${response.status} ${body?.error?.message || ""}`.trim());
   return body;
@@ -41,7 +47,18 @@ while (true) {
 
 const unique = [...new Map(deployments.map((item) => [item.uid || item.id, item])).values()]
   .sort((a, b) => Number(b.created || 0) - Number(a.created || 0));
-const protectedIds = new Set(unique.slice(0, keep).map((item) => item.uid || item.id));
+// Always protect the newest READY production deployments so preview/failed bursts can never delete live prod.
+const prodQuery = new URLSearchParams({ projectId, target: "production", state: "READY", limit: "5" });
+if (orgId) prodQuery.set("teamId", orgId);
+const activeProdRows = (await api("GET", `/v6/deployments?${prodQuery}`)).deployments || [];
+const protectedIds = new Set([
+  ...unique.slice(0, keep).map((item) => item.uid || item.id),
+  ...unique
+    .filter((item) => item.target === "production" && item.readyState === "READY")
+    .slice(0, 3)
+    .map((item) => item.uid || item.id),
+  ...activeProdRows.map((item) => item.uid || item.id),
+]);
 const remove = unique.filter((item) => !protectedIds.has(item.uid || item.id));
 console.log(JSON.stringify({ projectId, total: unique.length, keep, remove: remove.length, apply }, null, 2));
 

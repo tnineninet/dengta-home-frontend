@@ -1,8 +1,14 @@
 // 放映厅邀请深链处理：从 dengta://room/join?code=XXX 或 https://dengtahome.com/room/join?code=XXX
 // 提取邀请码，暂存本地；App 加载完成后由 UI 弹出「某某邀请您和您的伴侣一起观影」确认框。
 import { apiRequest } from "./api.js";
+import { authSession } from "./auth-session.js";
 
 const PENDING_KEY = "dengta_pending_room_invite";
+
+function scopedPendingKey() {
+  const uid = String(authSession?.getSnapshot?.()?.user?.id || "").trim();
+  return uid ? `${PENDING_KEY}:${uid}` : PENDING_KEY;
+}
 
 /** 解析邀请 URL 并暂存邀请码（幂等：重复打开同一码覆盖）。 */
 export function acceptRoomInviteUrl(rawUrl) {
@@ -14,7 +20,7 @@ export function acceptRoomInviteUrl(rawUrl) {
       .toUpperCase()
       .slice(0, 20);
     if (code.length >= 6) {
-      localStorage.setItem(PENDING_KEY, JSON.stringify({ code, at: Date.now() }));
+      localStorage.setItem(scopedPendingKey(), JSON.stringify({ code, at: Date.now() }));
       window.dispatchEvent(new CustomEvent("dengta:room-invite"));
     }
     return code;
@@ -26,7 +32,10 @@ export function acceptRoomInviteUrl(rawUrl) {
 /** 读取待处理的邀请（不消费）。 */
 export function peekPendingInvite() {
   try {
-    const raw = localStorage.getItem(PENDING_KEY);
+    const scopedKey = scopedPendingKey();
+    const raw =
+      localStorage.getItem(scopedKey) ||
+      (scopedKey !== PENDING_KEY ? localStorage.getItem(PENDING_KEY) : null);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.code) return null;
@@ -39,6 +48,7 @@ export function peekPendingInvite() {
 /** 清除待处理邀请。 */
 export function clearPendingInvite() {
   try {
+    localStorage.removeItem(scopedPendingKey());
     localStorage.removeItem(PENDING_KEY);
   } catch {
     /* ignore */

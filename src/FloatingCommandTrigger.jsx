@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import "./floating-command-trigger.css";
 
 const SIZE = 48;
@@ -115,18 +115,18 @@ const FloatingCommandTrigger = forwardRef(function FloatingCommandTrigger({ open
 
   useImperativeHandle(forwardedRef, () => buttonRef.current, []);
 
-  const applyTransform = (node, x, y) => {
+  const applyTransform = useCallback((node, x, y) => {
     if (node) node.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-  };
+  }, []);
 
-  const commitPosition = (next) => {
+  const commitPosition = useCallback((next) => {
     positionRef.current = { x: next.x, y: next.y };
     setPosition({ x: next.x, y: next.y });
     setCollapsed(next.collapsed === true);
     setEdge(next.edge || "");
     applyTransform(buttonRef.current, next.x, next.y);
     savePosition(next);
-  };
+  }, [applyTransform]);
 
   const settle = (x, y) => {
     const { width, height } = viewportBounds();
@@ -155,7 +155,7 @@ const FloatingCommandTrigger = forwardRef(function FloatingCommandTrigger({ open
       cancelAnimationFrame(frame);
       cancelAnimationFrame(secondFrame);
     };
-  }, []);
+  }, [applyTransform]);
 
   useEffect(() => {
     const onResize = () => {
@@ -174,7 +174,7 @@ const FloatingCommandTrigger = forwardRef(function FloatingCommandTrigger({ open
       window.removeEventListener("resize", onResize);
       window.visualViewport?.removeEventListener("resize", onResize);
     };
-  }, [collapsed, edge]);
+  }, [collapsed, commitPosition, edge]);
 
   const onPointerDown = (event) => {
     if (event.button !== undefined && event.button !== 0) return;

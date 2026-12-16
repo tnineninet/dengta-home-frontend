@@ -7,6 +7,8 @@
  * showing EXACTLY when and what screen frame the companion saw.
  */
 
+import { authSession } from "./auth-session.js";
+
 export const SCREEN_DIFF_WIDTH = 32;
 export const SCREEN_DIFF_HEIGHT = 18;
 export const SCREEN_CHANGE_DEFAULT_THRESHOLD = 18; // percent (0-100)
@@ -16,6 +18,36 @@ export const MAX_SCREEN_EVIDENCE_ITEMS = 6;
 const evidenceRegistryById = new Map();
 const evidenceListeners = new Set();
 let recentEvidenceList = [];
+let lastEvidenceAuthScope = "";
+
+function currentEvidenceAuthScope(snapshot = authSession?.getSnapshot?.()) {
+  const uid = snapshot?.user?.id || "";
+  const cid = snapshot?.activeCompanionId || "";
+  return `${uid}::${cid}`;
+}
+
+function purgeAllScreenEvidence() {
+  evidenceRegistryById.clear();
+  recentEvidenceList = [];
+  evidenceListeners.forEach((cb) => {
+    try {
+      cb(recentEvidenceList);
+    } catch {
+      // Ignore subscriber errors.
+    }
+  });
+}
+
+if (typeof authSession?.subscribe === "function") {
+  lastEvidenceAuthScope = currentEvidenceAuthScope();
+  authSession.subscribe((snapshot) => {
+    const nextScope = currentEvidenceAuthScope(snapshot);
+    if (!snapshot?.user?.id || nextScope !== lastEvidenceAuthScope) {
+      lastEvidenceAuthScope = nextScope;
+      purgeAllScreenEvidence();
+    }
+  });
+}
 
 export function formatEvidenceTimeLabel(isoOrDate = new Date()) {
   const date = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
@@ -203,14 +235,7 @@ export function getRecentScreenEvidence() {
 }
 
 export function clearScreenEvidenceHistory() {
-  recentEvidenceList = [];
-  evidenceListeners.forEach((cb) => {
-    try {
-      cb(recentEvidenceList);
-    } catch {
-      // Ignore.
-    }
-  });
+  purgeAllScreenEvidence();
 }
 
 export function subscribeScreenEvidence(callback) {
