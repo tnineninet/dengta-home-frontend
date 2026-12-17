@@ -176,12 +176,35 @@ export function createVoiceLevelMonitor(
   let audioContext = null;
   let sourceNode = null;
   let analyser = null;
+  let lastAutoResumeAt = 0;
+
+  function tryResumeAudioContext({ force = false } = {}) {
+    if (stopped || !audioContext) return false;
+    const state = audioContext.state;
+    if (state === "running" || state === "closed") return state === "running";
+    const docHidden =
+      typeof globalThis.document !== "undefined" &&
+      globalThis.document?.visibilityState === "hidden";
+    if (!force && docHidden) return false;
+    const nowMs = Date.now();
+    if (!force && nowMs - lastAutoResumeAt < 1500) return false;
+    lastAutoResumeAt = nowMs;
+    try {
+      const result = audioContext.resume?.();
+      if (result && typeof result.then === "function") {
+        void Promise.resolve(result).catch(() => {});
+      }
+    } catch {
+      // Ignore autoplay/WebView resume rejections.
+    }
+    return audioContext?.state === "running";
+  }
 
   if (stream && typeof AudioContextImpl === "function") {
     try {
       audioContext = new AudioContextImpl();
-      if (audioContext.state === "suspended") {
-        void audioContext.resume?.().catch(() => {});
+      if (audioContext.state !== "running" && audioContext.state !== "closed") {
+        tryResumeAudioContext({ force: true });
       }
       sourceNode = audioContext.createMediaStreamSource(stream);
       analyser = audioContext.createAnalyser();
@@ -190,9 +213,12 @@ export function createVoiceLevelMonitor(
       const buffer = new Uint8Array(analyser.fftSize);
       const sample = () => {
         if (stopped || !analyser) return;
-        if (audioContext?.state === "suspended") {
-          void audioContext.resume?.().catch(() => {});
-          onLevel?.(0, 0, { running: false });
+        const ctxState = audioContext?.state;
+        if (ctxState && ctxState !== "running") {
+          if (ctxState !== "closed") {
+            tryResumeAudioContext({ force: false });
+          }
+          onLevel?.(0, 0, { running: false, state: ctxState });
           return;
         }
         analyser.getByteTimeDomainData(buffer);
@@ -218,6 +244,9 @@ export function createVoiceLevelMonitor(
   }
 
   return {
+    resume() {
+      return tryResumeAudioContext({ force: true });
+    },
     stop() {
       if (stopped) {
         return {
@@ -237,7 +266,10 @@ export function createVoiceLevelMonitor(
         // Ignore disconnect errors.
       }
       try {
-        void audioContext?.close?.();
+        const closeResult = audioContext?.close?.();
+        if (closeResult && typeof closeResult.then === "function") {
+          void Promise.resolve(closeResult).catch(() => {});
+        }
       } catch {
         // Ignore close errors.
       }

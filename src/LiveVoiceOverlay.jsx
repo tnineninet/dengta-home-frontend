@@ -26,6 +26,7 @@ import {
   voiceRecordingSupported,
 } from "./voice";
 import { playWakeChime } from "./voice-wake-word";
+import { createLiveVoiceResilienceController } from "./live-voice-resilience";
 import "./LiveVoiceOverlay.css";
 
 function getSpeechRecCtor() {
@@ -38,6 +39,9 @@ const SILENCE_ROTATE_MS = 12_000;
 
 function loadLiveSettings() {
   try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return { ...DEFAULT_LIVE_VOICE_SETTINGS };
+    }
     const raw =
       window.localStorage.getItem(LIVE_STORAGE_KEY) ||
       window.localStorage.getItem("dengta_live_voice_settings_v1");
@@ -79,6 +83,9 @@ export default function LiveVoiceOverlay({
   const [micLevel, setMicLevel] = useState(0);
   const [mcpReceipts, setMcpReceipts] = useState([]);
   const [errorText, setErrorText] = useState("");
+  const [isOffline, setIsOffline] = useState(
+    () => typeof navigator !== "undefined" && navigator.onLine === false,
+  );
 
   const openRef = useRef(open);
   const phaseRef = useRef(phase);
@@ -113,6 +120,8 @@ export default function LiveVoiceOverlay({
   const splitterRef = useRef(createSentenceStreamSplitter());
   const queueRef = useRef(null);
   const previewTimersRef = useRef([]);
+  const resilienceRef = useRef(null);
+  const lastAutoReconnectAtRef = useRef(0);
 
   // Stable action refs for callbacks invoked from timers/listeners
   const armContinuousSegmentRef = useRef(null);
@@ -272,6 +281,7 @@ export default function LiveVoiceOverlay({
     }
     chunksRef.current = [];
     speechDetectedRef.current = false;
+    resilienceRef.current?.unwatchStream?.();
     levelMonitorRef.current?.stop?.();
     levelMonitorRef.current = null;
     vadRef.current = null;
@@ -701,6 +711,7 @@ export default function LiveVoiceOverlay({
       });
       recorder.start(VOICE_RECORDER_TIMESLICE_MS);
 
+      phaseRef.current = "listening";
       setPhase("listening");
       setErrorText("");
       setStatusHint(
@@ -770,10 +781,16 @@ export default function LiveVoiceOverlay({
     mutedRef.current = false;
 
     if (visualPreview) {
+      phaseRef.current = "listening";
       setPhase("listening");
       setStatusHint("本地视觉预览页 · 轻点声波球演示通话状态（真实对话请登录正式版）");
       return;
     }
+
+    // Mark connecting synchronously so OS permission sheets or paired bfcache events
+    // cannot re-enter startCallSession and abort an in-flight getUserMedia() request.
+    phaseRef.current = "connecting";
+    setPhase("connecting");
 
     // Pre-warm HerVoice STT on Render while mic opens
     void warmLiveVoiceSession();
@@ -784,24 +801,26 @@ export default function LiveVoiceOverlay({
         if (sessionSeqRef.current !== mySession || !openRef.current) return;
         if (perm && perm.microphoneGranted === false) {
           setErrorText("麦克风权限未允许，请在系统设置中为灯塔开启麦克风权限。");
+          phaseRef.current = "error";
           setPhase("error");
           setStatusHint("需要麦克风权限 · 授权后轻点声波球重试");
           return;
         }
       }
       if (sessionSeqRef.current !== mySession || !openRef.current) return;
+      phaseRef.current = "listening";
       startBrowserFastListening();
       return;
     }
 
     if (!voiceRecordingSupported()) {
       setErrorText("当前浏览器不支持连续麦克风采集，请使用 Chrome / Edge / Safari 或灯塔 App。");
+      phaseRef.current = "error";
       setPhase("error");
       setStatusHint("当前环境不支持麦克风 · 请更换浏览器");
       return;
     }
 
-    setPhase("connecting");
     setStatusHint("正在请求麦克风并接通连续语音通话…");
 
     try {
@@ -820,6 +839,7 @@ export default function LiveVoiceOverlay({
         return;
       }
       streamRef.current = stream;
+      resilienceRef.current?.watchStream?.(stream);
       vadRef.current = createAdaptiveVadTracker({
         pauseMs: settingsRef.current.pauseMs,
       });
@@ -885,6 +905,7 @@ export default function LiveVoiceOverlay({
     } catch (err) {
       if (sessionSeqRef.current !== mySession || !openRef.current) return;
       setErrorText(err?.message || "无法开启麦克风，请检查浏览器或系统麦克风权限。");
+      phaseRef.current = "error";
       setPhase("error");
       setStatusHint("麦克风未就绪 · 轻点声波球重新接通");
     }
@@ -896,18 +917,112 @@ export default function LiveVoiceOverlay({
 
   useEffect(() => {
     if (!open) return undefined;
+    // Never treat "connecting" as recoverable: dismissing an OS mic permission sheet
+    // fires visibilitychange("visible") while getUserMedia() is still awaiting user grant.
+    const isRecoverablePhase = (p) => p === "listening" || p === "error";
+    let resilience = null;
+    if (!visualPreview) {
+      resilience = createLiveVoiceResilienceController({
+        onVisibilityResume({ tracksEnded, restoredFromPageHide }) {
+          if (!openRef.current) return;
+          unlockLiveAudioOutput();
+          levelMonitorRef.current?.resume?.();
+          if (mutedRef.current) return;
+          const curPhase = phaseRef.current;
+          if (!isRecoverablePhase(curPhase)) {
+            // Do not abort active connecting/transcribing/thinking/speaking;
+            // armContinuousSegment recovers ended mic tracks once AI finishes speaking.
+            return;
+          }
+          if (engineRef.current === "browser_fast") {
+            if (!speechRecRef.current) {
+              startBrowserFastListeningRef.current?.();
+            }
+            return;
+          }
+          if (tracksEnded || restoredFromPageHide || !streamRef.current) {
+            const nowMs = Date.now();
+            if (nowMs - lastAutoReconnectAtRef.current >= 3000) {
+              lastAutoReconnectAtRef.current = nowMs;
+              setStatusHint("回到通话中 · 正在自动恢复麦克风…");
+              void startCallSessionRef.current?.();
+            } else {
+              phaseRef.current = "error";
+              setPhase("error");
+              setStatusHint("麦克风连接已中断 · 轻点声波球重新接通");
+            }
+          }
+        },
+        onMicTrackEnded({ hidden }) {
+          if (!openRef.current || mutedRef.current || hidden) return;
+          if (!isRecoverablePhase(phaseRef.current)) return;
+          const nowMs = Date.now();
+          if (nowMs - lastAutoReconnectAtRef.current >= 3000) {
+            lastAutoReconnectAtRef.current = nowMs;
+            setStatusHint("检测到麦克风中断 · 正在尝试重新连接…");
+            void startCallSessionRef.current?.();
+          } else {
+            setErrorText("麦克风被系统或蓝牙设备中断，请轻点声波球重新接通。");
+            phaseRef.current = "error";
+            setPhase("error");
+            setStatusHint("麦克风已断开 · 轻点声波球重试");
+          }
+        },
+        onPageHide() {
+          turnIdRef.current += 1;
+          queueRef.current?.interrupt?.();
+          onAbortGenerationRef.current?.();
+          teardownAllMedia();
+          // Update phaseRef synchronously before bfcache freezes the page (prior to passive effects).
+          const nextPhase = mutedRef.current ? "muted" : "error";
+          phaseRef.current = nextPhase;
+          setPhase(nextPhase);
+          if (!mutedRef.current) {
+            setStatusHint("通话曾切至后台 · 回到前台自动恢复或轻点声波球");
+          }
+        },
+        onOffline() {
+          if (!openRef.current) return;
+          setIsOffline(true);
+          if (isRecoverablePhase(phaseRef.current)) {
+            setStatusHint("网络已断开 · 恢复连接后自动继续通话");
+          }
+        },
+        onOnline() {
+          if (!openRef.current) return;
+          setIsOffline(false);
+          const docHidden =
+            typeof document !== "undefined" && document.visibilityState === "hidden";
+          if (phaseRef.current === "error" && !mutedRef.current && !docHidden) {
+            setErrorText("");
+            setStatusHint("网络已恢复 · 正在重新接通通话…");
+            void startCallSessionRef.current?.();
+          } else if (phaseRef.current === "listening" && !mutedRef.current) {
+            setStatusHint("网络已恢复 · 可以直接继续说话");
+          }
+        },
+      });
+      resilienceRef.current = resilience;
+      resilience.start();
+    }
     const bootTimer = window.setTimeout(() => {
       if (!openRef.current) return;
+      lastAutoReconnectAtRef.current = 0;
+      setIsOffline(typeof navigator !== "undefined" && navigator.onLine === false);
       void startCallSessionRef.current?.();
     }, 20);
     return () => {
       window.clearTimeout(bootTimer);
+      resilience?.stop?.();
+      if (resilienceRef.current === resilience) {
+        resilienceRef.current = null;
+      }
       turnIdRef.current += 1;
       teardownAllMedia();
       queueRef.current?.interrupt?.();
       onAbortGenerationRef.current?.();
     };
-  }, [open, teardownAllMedia]);
+  }, [open, teardownAllMedia, visualPreview]);
 
   if (!open) return null;
 
@@ -1018,7 +1133,7 @@ export default function LiveVoiceOverlay({
             <span className={`live-voice-dot is-${phase}`} aria-hidden="true" />
             <strong>{aiName} · Live</strong>
             <span className="live-voice-mode-badge">
-              {muted ? "已静音" : "免手连续通话"}
+              {isOffline ? "离线等待中" : muted ? "已静音" : "免手连续通话"}
             </span>
           </div>
           <div className="live-voice-header-actions">
