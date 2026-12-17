@@ -149,6 +149,7 @@ export function createLiveVoiceResilienceController({
     // events that browsers fire back-to-back on bfcache restore (in either order).
     if (bfcacheRestoreHandled) {
       bfcacheRestoreHandled = false;
+      void acquireWakeLock(generation);
       return;
     }
     const restoredFromPageHide = pageHidden || fromPageShow;
