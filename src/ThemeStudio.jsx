@@ -37,6 +37,11 @@ export default function ThemeStudio({
   updateTheme,
   chatSkinPreferences,
   updateChatSkin,
+  perfMode = "auto",
+  effectivePerfMode = "full",
+  updatePerfMode = null,
+  sidebarMode = "compact",
+  updateSidebarMode = null,
 }) {
   const glassScrubber = useGlassScrubber(
     preferences.cardOpacity * 100,
@@ -271,6 +276,41 @@ export default function ThemeStudio({
             }
           />
         </label>
+        {typeof updatePerfMode === "function" ? (
+          <label className="chat-skin-select">
+            <span>
+              <strong>轻享流畅模式</strong>
+              <small>
+                当前生效：{effectivePerfMode === "lite" ? "轻享省电（低模糊高帧率）" : "完整视效"}；仅保存在本机
+              </small>
+            </span>
+            <select
+              aria-label="轻享流畅模式"
+              value={perfMode}
+              onChange={(event) => updatePerfMode(event.target.value)}
+            >
+              <option value="auto">自动（手机轻享 / 桌面完整，推荐）</option>
+              <option value="lite">轻享流畅（省电零卡顿）</option>
+              <option value="full">完整视效（高阶毛玻璃）</option>
+            </select>
+          </label>
+        ) : null}
+        {typeof updateSidebarMode === "function" ? (
+          <label className="chat-skin-select">
+            <span>
+              <strong>侧边栏菜单展示</strong>
+              <small>简洁模式常驻核心陪伴入口，其余专业工具收进实验室折叠区（搜索始终直达全部）</small>
+            </span>
+            <select
+              aria-label="侧边栏菜单展示"
+              value={sidebarMode}
+              onChange={(event) => updateSidebarMode(event.target.value)}
+            >
+              <option value="compact">简洁模式（核心陪伴 + 实验室折叠，推荐）</option>
+              <option value="all">全部展开（经典分组）</option>
+            </select>
+          </label>
+        ) : null}
         <label className="chat-skin-toggle">
           <span>
             <strong>沉浸聊天模式</strong>

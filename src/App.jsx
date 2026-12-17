@@ -127,6 +127,7 @@ import LocalDiagnostics from "./LocalDiagnostics.jsx";
 import { diagnosticScopeKey, readOperationFailures } from "./operation-diagnostics.js";
 import FeatureNavigation from "./FeatureNavigation.jsx";
 import { FEATURE_LABELS, QUICK_FEATURES } from "./feature-navigation.js";
+import { useAppShellPreferences } from "./useAppShellPreferences.js";
 import AchievementNotice from "./AchievementNotice.jsx";
 import FunLabsFeedback from "./FunLabsFeedback.jsx";
 import { emptyFunLabsState, refreshFunLabsSections, removeFunDate, FUN_LABS_ERROR_FEEDBACK } from "./fun-labs-refresh.js";
@@ -1259,6 +1260,14 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   const companionScope = String(arguments[0]?.companionScope || "").trim();
   const accountStorageScope = String(accountScope || "").trim();
   const privateMediaScope = JSON.stringify([accountStorageScope, companionScope]);
+  const {
+    perfMode,
+    effectivePerfMode,
+    updatePerfMode,
+    sidebarMode,
+    updateSidebarMode,
+    scopedRequest,
+  } = useAppShellPreferences({ scopeKey: privateMediaScope });
   const [initialInstantSnapshot] = useState(() =>
     !visualPreview && accountStorageScope && companionScope
       ? readInstantChatSnapshot(privateMediaScope)
@@ -1768,7 +1777,10 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   const [sessionDialogFeedback, setSessionDialogFeedback] = useState("");
   const sessionDialogRequest = useScopedUiRequest(privateMediaScope);
   const { request: requestSessionHistory, isCurrent: isHistoryScopeCurrent } = useScopedUiRequest(privateMediaScope);
-  useLayoutEffect(() => { setChatHistoryCacheScope(privateMediaScope); }, [privateMediaScope]);
+  useLayoutEffect(() => {
+    setChatHistoryCacheScope(privateMediaScope);
+    sessionPrefetchInFlightRef.current.clear();
+  }, [privateMediaScope]);
   useLayoutEffect(() => { dialogRef.current = dialog; sessionsRef.current = sessions; }, [dialog, sessions]);
   useLayoutEffect(() => {
     sessionDialogPendingRef.current = null;
@@ -5525,39 +5537,46 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
   }
 
   function prefetchSessionHistory(sessionId) {
+    const scopeAtStart = privateMediaScope;
+    const inFlightKey = `${scopeAtStart}::${sessionId}`;
     if (
       visualPreview ||
       !sessionId ||
       sessionId === activeSessionIdRef.current ||
       peekCachedHistory(sessionId) ||
-      sessionPrefetchInFlightRef.current.has(sessionId)
+      sessionPrefetchInFlightRef.current.has(inFlightKey)
     ) {
       return;
     }
-    sessionPrefetchInFlightRef.current.add(sessionId);
-    const scopeAtStart = privateMediaScope;
-    void readCachedHistory(sessionId)
-      .then((cached) => {
-        if (cached || settingsSaveScope(authSession.getSnapshot()) !== scopeAtStart) return;
-        return apiRequest(
-          `/api/v2/sessions/${sessionId}/messages?limit=${HISTORY_FIRST_PAGE_SIZE}`,
-          {
-            cache: "no-store",
-            retry: false,
-            authSession: createScopedSettingsSession(authSession, scopeAtStart),
-          },
-        ).then((page) => {
+    sessionPrefetchInFlightRef.current.add(inFlightKey);
+    void scopedRequest
+      .run(
+        async ({ signal, isCurrent }) => {
+          const cached = await readCachedHistory(sessionId);
+          if (cached || !isCurrent() || settingsSaveScope(authSession.getSnapshot()) !== scopeAtStart) {
+            return;
+          }
+          const page = await apiRequest(
+            `/api/v2/sessions/${sessionId}/messages?limit=${HISTORY_FIRST_PAGE_SIZE}`,
+            {
+              cache: "no-store",
+              retry: false,
+              signal,
+              authSession: createScopedSettingsSession(authSession, scopeAtStart, signal),
+            },
+          );
           if (
+            isCurrent() &&
             Array.isArray(page?.messages) &&
             settingsSaveScope(authSession.getSnapshot()) === scopeAtStart
           ) {
-            seedInitialHistory(sessionId, page.messages);
+            seedInitialHistory(sessionId, page.messages, { scope: scopeAtStart });
           }
-        });
-      })
-      .catch(() => {})
+        },
+        { key: `prefetch:${sessionId}`, replace: true },
+      )
       .finally(() => {
-        sessionPrefetchInFlightRef.current.delete(sessionId);
+        sessionPrefetchInFlightRef.current.delete(inFlightKey);
       });
   }
 
@@ -10844,6 +10863,11 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
                     updateTheme={updateTheme}
                     chatSkinPreferences={chatSkinPreferences}
                     updateChatSkin={updateChatSkinPreferences}
+                    perfMode={perfMode}
+                    effectivePerfMode={effectivePerfMode}
+                    updatePerfMode={updatePerfMode}
+                    sidebarMode={sidebarMode}
+                    updateSidebarMode={updateSidebarMode}
                   />
                 </Suspense>
                 <Suspense fallback={<DeferredFeature label="正在打开私密媒体设置…" />}>
@@ -12382,7 +12406,15 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
           ×
         </button>
 
-        <FeatureNavigation items={navItems} activeView={activeView} onNavigate={handleRailNavigate} historyScope={privateMediaScope} badges={navigationBadges} />
+        <FeatureNavigation
+          items={navItems}
+          activeView={activeView}
+          onNavigate={handleRailNavigate}
+          historyScope={privateMediaScope}
+          badges={navigationBadges}
+          navigationMode={sidebarMode}
+          onNavigationModeChange={updateSidebarMode}
+        />
 
         <div className="session-heading">
           <button

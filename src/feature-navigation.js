@@ -4,6 +4,40 @@ export const FEATURE_GROUPS = [
   { label: "一起听与连接", ids: ["music-studio", "music", "x", "creator-world", "agent-studio", "wechat", "qq"] },
   { label: "记录与探索", ids: ["memories", "medical", "knowledge", "treasure", "achievements", "discover", "takeout", "workspace"] },
 ];
+export const CORE_FEATURE_IDS = Object.freeze([
+  "chat",
+  "cotton",
+  "moments",
+  "diary",
+  "art",
+  "memories",
+  "music-studio",
+  "music",
+  "together",
+  "cast",
+]);
+export const LABS_FEATURE_IDS = Object.freeze([
+  "duel",
+  "nursery",
+  "x",
+  "creator-world",
+  "agent-studio",
+  "wechat",
+  "qq",
+  "medical",
+  "knowledge",
+  "treasure",
+  "achievements",
+  "discover",
+  "takeout",
+  "workspace",
+]);
+export const LABS_GROUP_LABEL = "更多工具与实验室";
+export const COMPACT_FEATURE_GROUPS = Object.freeze([
+  { label: "日常陪伴", ids: ["chat", "cotton", "moments", "diary", "art"], defaultCollapsed: false },
+  { label: "记忆与影音", ids: ["memories", "music-studio", "music", "together", "cast"], defaultCollapsed: false },
+  { label: LABS_GROUP_LABEL, ids: [...LABS_FEATURE_IDS], defaultCollapsed: true },
+]);
 export const FEATURE_LABELS = { chat: "聊天", moments: "动态", diary: "日记", art: "涂鸦画室", nursery: "家庭", cotton: "小棉花", together: "一起看", cast: "放映厅", "music-studio": "音乐工作室", music: "一起听 · 同步", x: "X / Twitter", "creator-world": "AI 视界·创作者", "agent-studio": "AI 工作台·剪映", wechat: "微信", qq: "QQ", duel: "互动挑战", memories: "记忆", medical: "医疗 AI 专区", knowledge: "知识库与药箱", treasure: "藏宝地图", achievements: "成就", discover: "发现", takeout: "外卖", workspace: "工作区" };
 export const QUICK_FEATURES = ["chat", "music-studio", "wechat", "x"];
 

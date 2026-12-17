@@ -4015,3 +4015,39 @@
     box-sizing: border-box !important;
   }
 }
+
+/* Mobile / opt-in Lite Smooth Mode: eliminate GPU-expensive Gaussian backdrop
+   blur passes (including hardcoded blur surfaces) and hide redundant shimmer
+   overlays without raising 0%-glass opacity or breaking contrast. */
+:root[data-dengta-perf-mode="lite"] {
+  --dengta-glass-panel-blur: 0px !important;
+  --dengta-glass-dome-blur: 0px !important;
+}
+
+:root[data-dengta-perf-mode="lite"] .main-panel.view-chat .composer,
+:root[data-dengta-perf-mode="lite"] .main-panel.view-chat .sun-glass-liquid-capsule-toggle,
+:root[data-dengta-perf-mode="lite"] .main-panel.view-chat .sun-glass-floating-status-panel,
+:root[data-dengta-perf-mode="lite"] .main-panel.view-chat .message-bubble,
+:root[data-dengta-perf-mode="lite"] .di-weather-capsule-btn,
+:root[data-dengta-perf-mode="lite"] .di-satellite-pill,
+:root[data-dengta-perf-mode="lite"] .mobile-command-trigger,
+:root[data-dengta-perf-mode="lite"] .sidebar,
+:root[data-dengta-perf-mode="lite"] .settings-sheet {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+:root[data-dengta-perf-mode="lite"] .main-panel.view-chat .sun-glass-liquid-color-flow::after,
+:root[data-dengta-perf-mode="lite"] .main-panel.view-chat .sun-glass-popover-color-flow::after {
+  display: none !important;
+  opacity: 0 !important;
+  animation: none !important;
+}
+
+:root[data-dengta-perf-mode="lite"] .main-panel.view-chat .sun-glass-liquid-color-flow {
+  animation-duration: 14s !important;
+}
+
+:root[data-dengta-perf-mode="lite"] .status-flow-field {
+  opacity: 0.16 !important;
+}

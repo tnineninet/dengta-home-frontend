@@ -70,9 +70,13 @@ export function peekCachedHistory(sessionId) {
 }
 
 /** 用 bootstrap 预取或 L0 快照预热 L1 内存缓存（不覆盖已有更完整的本地缓存）。 */
-export function seedInitialHistory(sessionId, rawMessages) {
+export function seedInitialHistory(sessionId, rawMessages, options = {}) {
   if (!sessionId || !Array.isArray(rawMessages) || rawMessages.length === 0) return false;
-  const key = cacheKey(sessionId);
+  const hasExplicitScope =
+    Boolean(options) && Object.prototype.hasOwnProperty.call(options, "scope");
+  const targetScope = hasExplicitScope ? String(options.scope || "") : activeScope;
+  if (hasExplicitScope && targetScope !== activeScope) return false;
+  const key = cacheKey(sessionId, targetScope);
   const existing = memory.get(key);
   if (Array.isArray(existing?.messages) && existing.messages.length >= rawMessages.length) {
     return false;

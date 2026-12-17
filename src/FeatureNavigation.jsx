@@ -5,14 +5,23 @@ import SearchHistoryChips from "./SearchHistoryChips.jsx";
 import { filterSearchHistory } from "./search-history.js";
 import { useSearchHistory } from "./useSearchHistory.js";
 import SlidingIndicator from "./SlidingIndicator.jsx";
-import { FEATURE_GROUPS, FEATURE_LABELS, FEATURE_DETAILS, filterFeatures } from "./feature-navigation.js";
+import { COMPACT_FEATURE_GROUPS, FEATURE_GROUPS, FEATURE_LABELS, FEATURE_DETAILS, filterFeatures } from "./feature-navigation.js";
 
 const groupedFeatureIds = new Set(FEATURE_GROUPS.flatMap(group => group.ids));
 const COLLAPSED_KEY = "dengta_feature_groups_collapsed";
 
+function getSafeStorage() {
+  try {
+    return typeof globalThis !== "undefined" ? globalThis.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
 function readCollapsedGroups(scope) {
   try {
-    const value = JSON.parse(window.localStorage.getItem(`${COLLAPSED_KEY}:${scope || "guest"}`) || "{}");
+    const raw = getSafeStorage()?.getItem?.(`${COLLAPSED_KEY}:${scope || "guest"}`) || "{}";
+    const value = JSON.parse(raw);
     return value && typeof value === "object" ? value : {};
   } catch {
     return {};
@@ -21,7 +30,7 @@ function readCollapsedGroups(scope) {
 
 function writeCollapsedGroups(scope, value) {
   try {
-    window.localStorage.setItem(`${COLLAPSED_KEY}:${scope || "guest"}`, JSON.stringify(value));
+    getSafeStorage()?.setItem?.(`${COLLAPSED_KEY}:${scope || "guest"}`, JSON.stringify(value));
   } catch {
     // Private storage can be unavailable; the in-memory state still works.
   }
@@ -33,9 +42,19 @@ function badgeText(badge) {
   return count > 99 ? "99+" : String(count);
 }
 
-function FeatureNavigation({ items = [], activeView, onNavigate, historyScope = "", badges = {} }) {
+function FeatureNavigation({
+  items = [],
+  activeView,
+  onNavigate,
+  historyScope = "",
+  badges = {},
+  navigationMode = "compact",
+  onNavigationModeChange = null,
+}) {
   const [search, setSearch] = useState("");
   const [collapsed, setCollapsed] = useState(() => readCollapsedGroups(historyScope));
+  // Tracks user manual collapse override for the currently active view only (never persisted).
+  const [manualActiveCollapse, setManualActiveCollapse] = useState(null);
   const searchRef = useRef(null);
   const groupsRef = useRef(null);
   const activeItemRef = useRef(null);
@@ -45,34 +64,53 @@ function FeatureNavigation({ items = [], activeView, onNavigate, historyScope = 
   const isSearching = search.trim().length > 0;
   const matchingHistory = filterSearchHistory(searchHistory.history, search);
   const otherEntries = visible.filter(item => !groupedFeatureIds.has(item.id));
-  const groups = FEATURE_GROUPS.map(group => ({ ...group, entries: visible.filter(item => group.ids.includes(item.id)) }));
-  if (otherEntries.length) groups.push({ label: "更多功能", entries: otherEntries });
+  const groupDefinitions = navigationMode === "all" ? FEATURE_GROUPS : COMPACT_FEATURE_GROUPS;
+  const groups = groupDefinitions.map(group => ({ ...group, entries: visible.filter(item => group.ids.includes(item.id)) }));
+  if (otherEntries.length) groups.push({ label: "更多功能", entries: otherEntries, defaultCollapsed: false });
 
   const activeGroup = groups.find(group => group.entries.some(item => item.id === activeView));
-  const lastActiveViewRef = useRef(activeView);
+  const prevScopeRef = useRef(historyScope);
+  const prevNavKeyRef = useRef(activeGroup ? `${historyScope}|${activeView}|${navigationMode}` : "");
+  const collapsedRef = useRef(collapsed);
 
+  // Single unified effect for scope hydration + destination group auto-expansion:
+  // avoids stale cross-scope `collapsed` closures when historyScope and activeView
+  // change in the same commit, and never advances `prevNavKeyRef` until `activeGroup`
+  // is visible (e.g. after clearing an active search query).
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate UI-only collapse state from storage
-    setCollapsed(readCollapsedGroups(historyScope));
-  }, [historyScope]);
-
-  useEffect(() => {
-    if (lastActiveViewRef.current === activeView) return;
-    lastActiveViewRef.current = activeView;
-    if (!activeGroup || isSearching) return;
-    if (collapsed[activeGroup.label]) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- expand the destination group on a real view change
-      setCollapsed(previous => {
-        if (!previous[activeGroup.label]) return previous;
-        const next = { ...previous, [activeGroup.label]: false };
-        writeCollapsedGroups(historyScope, next);
-        return next;
-      });
+    const scopeChanged = prevScopeRef.current !== historyScope;
+    const baseCollapsed = scopeChanged ? readCollapsedGroups(historyScope) : collapsedRef.current;
+    if (scopeChanged) {
+      prevScopeRef.current = historyScope;
+      setManualActiveCollapse(null);
     }
-    // Only a real view change expands the destination group; manually
-    // collapsing the current group must remain possible.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeView]);
+
+    const navKey = `${historyScope}|${activeView}|${navigationMode}`;
+    const navChanged = Boolean(activeGroup) && prevNavKeyRef.current !== navKey;
+    let nextCollapsed = baseCollapsed;
+    let shouldPersist = false;
+
+    if (navChanged) {
+      prevNavKeyRef.current = navKey;
+      if (baseCollapsed[activeGroup.label] === true) {
+        nextCollapsed = { ...baseCollapsed };
+        if (activeGroup.defaultCollapsed) {
+          delete nextCollapsed[activeGroup.label];
+        } else {
+          nextCollapsed[activeGroup.label] = false;
+        }
+        shouldPersist = true;
+      }
+    }
+
+    if (scopeChanged || shouldPersist) {
+      collapsedRef.current = nextCollapsed;
+      setCollapsed(nextCollapsed);
+      if (shouldPersist) {
+        writeCollapsedGroups(historyScope, nextCollapsed);
+      }
+    }
+  }, [historyScope, activeView, navigationMode, activeGroup]);
 
   function clearSearch() {
     setSearch("");
@@ -104,21 +142,52 @@ function FeatureNavigation({ items = [], activeView, onNavigate, historyScope = 
     }
   }
 
-  function toggleGroup(label) {
-    setCollapsed(previous => {
-      const next = { ...previous, [label]: !previous[label] };
-      writeCollapsedGroups(historyScope, next);
-      return next;
-    });
+  function toggleGroup(group, isCurrentlyCollapsed, isActiveGroup) {
+    const nextCollapsed = !isCurrentlyCollapsed;
+    const activeManualKey = `${activeView}|${navigationMode}|${group.label}`;
+    if (isActiveGroup && group.defaultCollapsed && nextCollapsed) {
+      // Allow user to manually fold the active Labs group without locking it forever;
+      // also clear any prior manual `false` expansion so returning to core keeps Labs collapsed.
+      setManualActiveCollapse(activeManualKey);
+      if (collapsed[group.label] === false) {
+        const next = { ...collapsed };
+        delete next[group.label];
+        collapsedRef.current = next;
+        setCollapsed(next);
+        writeCollapsedGroups(historyScope, next);
+      }
+      return;
+    }
+    if (manualActiveCollapse === activeManualKey) {
+      setManualActiveCollapse(null);
+    }
+    const next = { ...collapsed, [group.label]: nextCollapsed };
+    collapsedRef.current = next;
+    setCollapsed(next);
+    writeCollapsedGroups(historyScope, next);
   }
 
   return <div className="feature-navigation">
     <div className="feature-navigation-search">
       <label htmlFor={searchId} className="sr-only">找个玩法</label>
-      <div className="feature-navigation-search-field">
-        <Search aria-hidden="true" />
-        <input id={searchId} ref={searchRef} type="search" value={search} onChange={handleSearchChange} onCompositionEnd={event => searchHistory.rememberSoon(event.currentTarget.value)} onKeyDown={handleSearchKeyDown} placeholder="找个玩法：聊天、听歌、小棉花…" maxLength={60} autoComplete="off" aria-describedby={isSearching ? `${searchId}-results` : undefined} />
-        {search ? <button type="button" aria-label="清空玩法搜索" onClick={clearSearch}><X aria-hidden="true" /></button> : null}
+      <div className="feature-navigation-search-row">
+        <div className="feature-navigation-search-field">
+          <Search aria-hidden="true" />
+          <input id={searchId} ref={searchRef} type="search" value={search} onChange={handleSearchChange} onCompositionEnd={event => searchHistory.rememberSoon(event.currentTarget.value)} onKeyDown={handleSearchKeyDown} placeholder="找个玩法：聊天、听歌、小棉花…" maxLength={60} autoComplete="off" aria-describedby={isSearching ? `${searchId}-results` : undefined} />
+          {search ? <button type="button" aria-label="清空玩法搜索" onClick={clearSearch}><X aria-hidden="true" /></button> : null}
+        </div>
+        {typeof onNavigationModeChange === "function" ? (
+          <button
+            type="button"
+            className={`feature-navigation-mode-pill${navigationMode === "all" ? " is-all" : ""}`}
+            aria-pressed={navigationMode === "all"}
+            aria-label={navigationMode === "all" ? "切换为简洁菜单" : "展开全部玩法菜单"}
+            title={navigationMode === "all" ? "当前：全部展开（点此切回简洁）" : "当前：简洁核心（点此展开全部）"}
+            onClick={() => onNavigationModeChange(navigationMode === "all" ? "compact" : "all")}
+          >
+            {navigationMode === "all" ? "全部" : "简洁"}
+          </button>
+        ) : null}
       </div>
       <SearchHistoryChips
         history={isSearching ? matchingHistory : searchHistory.history}
@@ -130,14 +199,22 @@ function FeatureNavigation({ items = [], activeView, onNavigate, historyScope = 
     {isSearching ? <p id={`${searchId}-results`} className="feature-navigation-results" role="status">{visible.length ? `找到 ${visible.length} 个玩法` : "没有找到匹配的玩法"}</p> : null}
     <nav className="primary-nav" aria-label="主要功能">
       <div className="feature-navigation-groups" ref={groupsRef}>
-        <SlidingIndicator containerRef={groupsRef} activeRef={activeItemRef} activeKey={activeView} revision={`${search}|${JSON.stringify(collapsed)}`} className="feature-navigation-indicator" />
+        <SlidingIndicator containerRef={groupsRef} activeRef={activeItemRef} activeKey={activeView} revision={`${search}|${navigationMode}|${JSON.stringify(collapsed)}|${manualActiveCollapse || ""}`} className="feature-navigation-indicator" />
         {groups.map((group, index) => {
           if (!group.entries.length) return null;
-          const isCollapsed = !isSearching && Boolean(collapsed[group.label]);
+          const isActiveGroup = activeGroup?.label === group.label;
+          const isManuallyFoldedActive = isActiveGroup && manualActiveCollapse === `${activeView}|${navigationMode}|${group.label}`;
+          const isCollapsed = !isSearching && (
+            isManuallyFoldedActive
+              ? true
+              : isActiveGroup && group.defaultCollapsed
+                ? false
+                : (collapsed[group.label] ?? Boolean(group.defaultCollapsed))
+          );
           const toggleId = `${searchId}-group-toggle-${index}`;
           const itemsId = `${searchId}-group-items-${index}`;
-          return <section className={`feature-navigation-group${isCollapsed ? " is-collapsed" : ""}${activeGroup?.label === group.label ? " is-current-group" : ""}`} key={group.label} role="group" aria-labelledby={toggleId}>
-            <button type="button" id={toggleId} className="feature-navigation-group-toggle" aria-expanded={!isCollapsed} aria-controls={itemsId} onClick={() => toggleGroup(group.label)}>
+          return <section className={`feature-navigation-group${isCollapsed ? " is-collapsed" : ""}${isActiveGroup ? " is-current-group" : ""}${group.defaultCollapsed ? " is-labs-group" : ""}`} key={group.label} role="group" aria-labelledby={toggleId}>
+            <button type="button" id={toggleId} className="feature-navigation-group-toggle" aria-expanded={!isCollapsed} aria-controls={itemsId} onClick={() => toggleGroup(group, isCollapsed, isActiveGroup)}>
               <span className="feature-navigation-group-label">{group.label}<em className="feature-navigation-group-count">{group.entries.length}</em></span>
               <ChevronDown aria-hidden="true" className={isCollapsed ? "is-collapsed" : ""} />
             </button>
