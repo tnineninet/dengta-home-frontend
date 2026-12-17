@@ -249,6 +249,47 @@ test("FeatureNavigation compact mode collapses Labs by default, auto-opens on La
     });
     assert.ok(findLabsSection().props.className.includes("is-collapsed"));
 
+    // M2 regression: manually collapsing an active Labs group, leaving to chat,
+    // and returning to that Labs view must re-expand Labs cleanly.
+    await act(async () => {
+      tree.update(
+        React.createElement(FeatureNavigation, {
+          items: sampleItems,
+          activeView: "agent-studio",
+          historyScope: "u1:c1",
+          navigationMode: "compact",
+          onNavigationModeChange: () => {},
+        }),
+      );
+    });
+    assert.ok(!findLabsSection().props.className.includes("is-collapsed"));
+    const labsToggleBtn = findLabsSection().findByProps({ className: "feature-navigation-group-toggle" });
+    await act(async () => labsToggleBtn.props.onClick());
+    assert.ok(findLabsSection().props.className.includes("is-collapsed"));
+    await act(async () => {
+      tree.update(
+        React.createElement(FeatureNavigation, {
+          items: sampleItems,
+          activeView: "chat",
+          historyScope: "u1:c1",
+          navigationMode: "compact",
+          onNavigationModeChange: () => {},
+        }),
+      );
+    });
+    await act(async () => {
+      tree.update(
+        React.createElement(FeatureNavigation, {
+          items: sampleItems,
+          activeView: "agent-studio",
+          historyScope: "u1:c1",
+          navigationMode: "compact",
+          onNavigationModeChange: () => {},
+        }),
+      );
+    });
+    assert.ok(!findLabsSection().props.className.includes("is-collapsed"));
+
     // Regression: collapsing a core group, entering an unrelated search query,
     // switching activeView into that collapsed group, then clearing search must
     // auto-expand the destination group instead of trapping activeView in inert.
@@ -311,6 +352,62 @@ test("FeatureNavigation compact mode collapses Labs by default, auto-opens on La
       );
     });
     assert.equal(store.has("dengta_feature_groups_collapsed:u2:c2"), false);
+
+    // M2 regression: switching historyScope while manually folding Labs never bleeds into new scope
+    await act(async () => {
+      tree.update(
+        React.createElement(FeatureNavigation, {
+          items: sampleCoreItems,
+          activeView: "agent-studio",
+          historyScope: "u1:c1",
+          navigationMode: "compact",
+          onNavigationModeChange: () => {},
+        }),
+      );
+    });
+    const labsSectionA = tree.root.find((n) => n.type === "section" && String(n.props.className || "").includes("is-labs-group"));
+    const labsToggleA = labsSectionA.findByProps({ className: "feature-navigation-group-toggle" });
+    await act(async () => labsToggleA.props.onClick());
+    assert.ok(
+      tree.root
+        .find((n) => n.type === "section" && String(n.props.className || "").includes("is-labs-group"))
+        .props.className.includes("is-collapsed"),
+    );
+    await act(async () => {
+      tree.update(
+        React.createElement(FeatureNavigation, {
+          items: sampleCoreItems,
+          activeView: "agent-studio",
+          historyScope: "u2:c2",
+          navigationMode: "compact",
+          onNavigationModeChange: () => {},
+        }),
+      );
+    });
+    assert.ok(
+      !tree.root
+        .find((n) => n.type === "section" && String(n.props.className || "").includes("is-labs-group"))
+        .props.className.includes("is-collapsed"),
+    );
+    await act(async () => tree.unmount());
+
+    // M2 regression: initial mount with pre-persisted collapsed core group auto-expands activeView out of inert
+    store.set("dengta_feature_groups_collapsed:u3:c3", JSON.stringify({ "日常陪伴": true }));
+    await act(async () => {
+      tree = TestRenderer.create(
+        React.createElement(FeatureNavigation, {
+          items: sampleCoreItems,
+          activeView: "chat",
+          historyScope: "u3:c3",
+          navigationMode: "compact",
+          onNavigationModeChange: () => {},
+        }),
+      );
+    });
+    const dailySection = tree.root.find((n) => n.type === "section" && nodeText(n).includes("日常陪伴"));
+    assert.ok(!String(dailySection.props.className || "").includes("is-collapsed"));
+    const dailyItems = dailySection.findByProps({ className: "feature-navigation-group-items" });
+    assert.equal(dailyItems.props.inert, undefined);
     await act(async () => tree.unmount());
 
     // ThemeStudio renders both selectors cleanly

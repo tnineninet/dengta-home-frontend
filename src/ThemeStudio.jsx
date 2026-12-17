@@ -281,7 +281,7 @@ export default function ThemeStudio({
             <span>
               <strong>轻享流畅模式</strong>
               <small>
-                当前生效：{effectivePerfMode === "lite" ? "轻享省电（低模糊高帧率）" : "完整视效"}；仅保存在本机
+                当前生效：{effectivePerfMode === "lite" ? "轻享流畅（零模糊省电）" : "完整视效"}；仅保存在本机
               </small>
             </span>
             <select
@@ -289,8 +289,8 @@ export default function ThemeStudio({
               value={perfMode}
               onChange={(event) => updatePerfMode(event.target.value)}
             >
-              <option value="auto">自动（手机轻享 / 桌面完整，推荐）</option>
-              <option value="lite">轻享流畅（省电零卡顿）</option>
+              <option value="auto">自动（手机轻享 / 桌面完整）</option>
+              <option value="lite">轻享流畅（零模糊省电）</option>
               <option value="full">完整视效（高阶毛玻璃）</option>
             </select>
           </label>
@@ -306,7 +306,7 @@ export default function ThemeStudio({
               value={sidebarMode}
               onChange={(event) => updateSidebarMode(event.target.value)}
             >
-              <option value="compact">简洁模式（核心陪伴 + 实验室折叠，推荐）</option>
+              <option value="compact">简洁模式（推荐）</option>
               <option value="all">全部展开（经典分组）</option>
             </select>
           </label>

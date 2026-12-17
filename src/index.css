@@ -12935,6 +12935,13 @@ html[data-dengta-scrolling="1"] *::after {
     min-height: 44px;
     padding: 0;
     border-radius: 999px;
+  }
+  .composer .composer-live-voice-button:not(.is-active) {
+    border-color: rgb(var(--theme-accent-rgb, 169 104 84) / 0.44);
+    background: rgb(var(--theme-accent-rgb, 169 104 84) / 0.16);
+    color: var(--theme-ink, #24211f);
+  }
+  :root[data-dengta-appearance="night"] .composer .composer-live-voice-button:not(.is-active) {
     border-color: rgba(244, 166, 142, 0.48);
     background: rgba(244, 166, 142, 0.22);
     color: #ffd6c8;

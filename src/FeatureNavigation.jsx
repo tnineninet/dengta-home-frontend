@@ -69,8 +69,10 @@ function FeatureNavigation({
   if (otherEntries.length) groups.push({ label: "更多功能", entries: otherEntries, defaultCollapsed: false });
 
   const activeGroup = groups.find(group => group.entries.some(item => item.id === activeView));
+  const activeGroupLabel = activeGroup?.label || "";
+  const activeGroupDefaultCollapsed = Boolean(activeGroup?.defaultCollapsed);
   const prevScopeRef = useRef(historyScope);
-  const prevNavKeyRef = useRef(activeGroup ? `${historyScope}|${activeView}|${navigationMode}` : "");
+  const prevNavKeyRef = useRef("");
   const collapsedRef = useRef(collapsed);
 
   // Single unified effect for scope hydration + destination group auto-expansion:
@@ -82,22 +84,25 @@ function FeatureNavigation({
     const baseCollapsed = scopeChanged ? readCollapsedGroups(historyScope) : collapsedRef.current;
     if (scopeChanged) {
       prevScopeRef.current = historyScope;
-      setManualActiveCollapse(null);
     }
 
     const navKey = `${historyScope}|${activeView}|${navigationMode}`;
-    const navChanged = Boolean(activeGroup) && prevNavKeyRef.current !== navKey;
+    const navChanged = Boolean(activeGroupLabel) && prevNavKeyRef.current !== navKey;
     let nextCollapsed = baseCollapsed;
     let shouldPersist = false;
 
+    if (scopeChanged || navChanged) {
+      setManualActiveCollapse(null);
+    }
+
     if (navChanged) {
       prevNavKeyRef.current = navKey;
-      if (baseCollapsed[activeGroup.label] === true) {
+      if (baseCollapsed[activeGroupLabel] === true) {
         nextCollapsed = { ...baseCollapsed };
-        if (activeGroup.defaultCollapsed) {
-          delete nextCollapsed[activeGroup.label];
+        if (activeGroupDefaultCollapsed) {
+          delete nextCollapsed[activeGroupLabel];
         } else {
-          nextCollapsed[activeGroup.label] = false;
+          nextCollapsed[activeGroupLabel] = false;
         }
         shouldPersist = true;
       }
@@ -110,7 +115,7 @@ function FeatureNavigation({
         writeCollapsedGroups(historyScope, nextCollapsed);
       }
     }
-  }, [historyScope, activeView, navigationMode, activeGroup]);
+  }, [historyScope, activeView, navigationMode, activeGroupLabel, activeGroupDefaultCollapsed]);
 
   function clearSearch() {
     setSearch("");
@@ -144,7 +149,7 @@ function FeatureNavigation({
 
   function toggleGroup(group, isCurrentlyCollapsed, isActiveGroup) {
     const nextCollapsed = !isCurrentlyCollapsed;
-    const activeManualKey = `${activeView}|${navigationMode}|${group.label}`;
+    const activeManualKey = `${historyScope}|${activeView}|${navigationMode}|${group.label}`;
     if (isActiveGroup && group.defaultCollapsed && nextCollapsed) {
       // Allow user to manually fold the active Labs group without locking it forever;
       // also clear any prior manual `false` expansion so returning to core keeps Labs collapsed.
@@ -203,7 +208,7 @@ function FeatureNavigation({
         {groups.map((group, index) => {
           if (!group.entries.length) return null;
           const isActiveGroup = activeGroup?.label === group.label;
-          const isManuallyFoldedActive = isActiveGroup && manualActiveCollapse === `${activeView}|${navigationMode}|${group.label}`;
+          const isManuallyFoldedActive = isActiveGroup && manualActiveCollapse === `${historyScope}|${activeView}|${navigationMode}|${group.label}`;
           const isCollapsed = !isSearching && (
             isManuallyFoldedActive
               ? true

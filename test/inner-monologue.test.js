@@ -400,8 +400,8 @@ assert.match(messageExtrasSource, /不是模型隐藏的原始思考链/);
 const requestHandlerStart = appSource.indexOf(
   "async function requestVisibleInnerMonologue(item)",
 );
-const recoveryImport = appSource.indexOf(
-  '"./inner-monologue-sync.js"',
+const recoveryCall = appSource.indexOf(
+  "recoverSynchronizedAssistantMessage(",
   requestHandlerStart,
 );
 const synchronizedGuard = appSource.indexOf(
@@ -411,7 +411,7 @@ const synchronizedGuard = appSource.indexOf(
 assert.ok(
   requestHandlerStart >= 0 &&
     synchronizedGuard > requestHandlerStart &&
-    synchronizedGuard < recoveryImport,
+    synchronizedGuard < recoveryCall,
   "a synchronized message must return before legacy ID recovery or a second request",
 );
 const streamHandlerStart = appSource.indexOf('await streamChat(');

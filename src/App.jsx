@@ -253,7 +253,10 @@ import {
   removeStoredInnerMonologue,
   canRequestVisibleMonologue,
 } from "./inner-monologue";
-import { isSynchronizedChatMessage } from "./inner-monologue-sync.js";
+import {
+  isSynchronizedChatMessage,
+  recoverSynchronizedAssistantMessage,
+} from "./inner-monologue-sync.js";
 import { availableMonologueStorage, resolveMonologueRecoveryId, removeMonologueRecoveryId } from "./monologue-recovery-storage.js";
 import { hydrateChatHistory } from "./chat-history";
 import { createChatScrollController } from "./chat-scroll-controller";
@@ -5806,9 +5809,6 @@ function App({ accountControl = null, accountScope = "", userName = "" }) {
     }));
     try {
       await operation.wait(async () => {
-      const { recoverSynchronizedAssistantMessage } = await import(
-        "./inner-monologue-sync.js"
-      );
       if (!isCurrent()) return;
       const synchronized = userAnchor ? { message: item } : await recoverSynchronizedAssistantMessage({
         message: item,
