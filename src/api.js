@@ -14,9 +14,62 @@ const API_BASE_URL = (
 ).replace(/\/$/, "");
 
 const RETRYABLE_SERVER_STATUSES = new Set([502, 503, 504]);
+const responseMeta = new WeakMap();
 
-function wait(milliseconds) {
-  return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+function getResponseMeta(response) {
+  return response && typeof response === "object" ? responseMeta.get(response) || null : null;
+}
+
+function setResponseMeta(response, patch) {
+  if (!response || typeof response !== "object") return;
+  const prev = responseMeta.get(response) || {};
+  responseMeta.set(response, { ...prev, ...patch });
+}
+
+function createAbortError(signal) {
+  return (
+    signal?.reason ||
+    new DOMException("The operation was aborted.", "AbortError")
+  );
+}
+
+function getTimerApi() {
+  const host = typeof globalThis.window === "object" && globalThis.window ? globalThis.window : globalThis;
+  return {
+    setTimeout:
+      typeof host.setTimeout === "function"
+        ? host.setTimeout.bind(host)
+        : globalThis.setTimeout.bind(globalThis),
+    clearTimeout:
+      typeof host.clearTimeout === "function"
+        ? host.clearTimeout.bind(host)
+        : globalThis.clearTimeout.bind(globalThis),
+  };
+}
+
+function wait(milliseconds, signal) {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError(signal));
+  }
+  return new Promise((resolve, reject) => {
+    const timers = getTimerApi();
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      timers.clearTimeout(timerId);
+      reject(createAbortError(signal));
+    };
+    const timerId = timers.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener?.("abort", onAbort);
+      resolve();
+    }, milliseconds);
+    if (!settled) {
+      signal?.addEventListener?.("abort", onAbort, { once: true });
+    }
+  });
 }
 
 function awaitWithAbortSignal(value, signal) {
@@ -63,11 +116,15 @@ async function fetchFromApi(path, options = {}) {
   const retryDelays = retry && method === "GET" ? [0, 1500, 4000] : [0];
 
   for (let attempt = 0; attempt < retryDelays.length; attempt += 1) {
+    if (requestOptions.signal?.aborted) {
+      throw createAbortError(requestOptions.signal);
+    }
     const delay = retryDelays[attempt];
-    if (delay > 0) await wait(delay);
+    if (delay > 0) await wait(delay, requestOptions.signal);
 
     let timeoutId;
     let timedOut = false;
+    const timers = getTimerApi();
     const controller =
       timeoutMs > 0 ? new AbortController() : null;
     const forwardAbort = () => controller?.abort(requestOptions.signal?.reason);
@@ -79,11 +136,13 @@ async function fetchFromApi(path, options = {}) {
 
     try {
       if (controller) {
-        timeoutId = window.setTimeout(() => {
+        timeoutId = timers.setTimeout(() => {
           timedOut = true;
           controller.abort();
         }, timeoutMs);
       }
+      const preSnapshot = authSession?.getSnapshot?.();
+      const preUserId = preSnapshot?.user?.id || "";
       const authContext = await awaitWithAbortSignal(
         authSession?.getRequestContext?.(),
         effectiveSignal,
@@ -91,6 +150,12 @@ async function fetchFromApi(path, options = {}) {
       const reqSnapshot = authSession?.getSnapshot?.();
       const reqUserId = reqSnapshot?.user?.id || "";
       const reqCompanionId = reqSnapshot?.activeCompanionId || "";
+      if (preUserId && reqUserId !== preUserId) {
+        const scopeErr = new Error("Account changed before request dispatch.");
+        scopeErr.name = "AbortError";
+        scopeErr.code = "account_scope_changed";
+        throw scopeErr;
+      }
       const headers = new Headers(requestOptions.headers || {});
       const traceId = sanitizeTraceId(headers.get("X-DengTa-Trace-Id")) || createTraceId();
       headers.set("X-DengTa-Trace-Id", traceId);
@@ -126,12 +191,11 @@ async function fetchFromApi(path, options = {}) {
       } catch {
         // Diagnostics never block API traffic.
       }
-      try {
-        response.__dengtaTraceId = responseTraceId;
-        response.__dengtaDurationMs = durationMs;
-      } catch {
-        // Synthetic frozen Response mocks in tests may disallow property writes.
-      }
+      setResponseMeta(response, {
+        traceId: responseTraceId,
+        durationMs,
+        requestUserId: reqUserId,
+      });
       const curSnapshot = authSession?.getSnapshot?.();
       const sameUser = !reqSnapshot || !reqUserId || (curSnapshot?.user?.id || "") === reqUserId;
       const sameCompanion =
@@ -147,7 +211,7 @@ async function fetchFromApi(path, options = {}) {
       }
       return response;
     } catch (error) {
-      if (requestOptions.signal?.aborted) {
+      if (requestOptions.signal?.aborted || error?.code === "account_scope_changed") {
         throw error;
       }
       if (timedOut) {
@@ -160,12 +224,19 @@ async function fetchFromApi(path, options = {}) {
       }
       if (attempt === retryDelays.length - 1) break;
     } finally {
-      window.clearTimeout(timeoutId);
+      timers.clearTimeout(timeoutId);
       requestOptions.signal?.removeEventListener("abort", forwardAbort);
     }
   }
 
   throw new Error("无法连接 DengTa 服务器，请检查手机网络后重试。");
+}
+
+function isSameAccountForSessionInvalidation(response, authSession) {
+  const reqUserId = String(getResponseMeta(response)?.requestUserId || "");
+  if (!reqUserId) return true;
+  const curUserId = String(authSession?.getSnapshot?.()?.user?.id || "");
+  return curUserId === reqUserId;
 }
 
 export async function apiFetch(path, options = {}) {
@@ -175,13 +246,16 @@ export async function apiFetch(path, options = {}) {
     typeof response.clone === "function"
   ) {
     // A 401 from a third-party provider (NetEase/Bilibili/XHS cookie expired)
-    // is not a DengTa session failure. Only the auth whitelist may log out.
+    // is not a DengTa session failure. Only the auth whitelist may log out,
+    // and a late 401 from a previous or signed-out account must never clobber current state.
     const data = await response.clone().json().catch(() => ({}));
+    setResponseMeta(response, { auth401Checked: true });
+    const session = options.authSession || defaultAuthSession;
     if (
-      ["invalid_session", "authentication_required", "token_expired"].includes(data.code)
+      ["invalid_session", "authentication_required", "token_expired"].includes(data.code) &&
+      isSameAccountForSessionInvalidation(response, session)
     ) {
-      await (options.authSession || defaultAuthSession)
-        ?.invalidateSession?.(data.message);
+      await session?.invalidateSession?.(data.message);
     }
   }
   return response;
@@ -219,12 +293,15 @@ async function requestJson(path, options = {}) {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
+    const meta = getResponseMeta(response);
+    const session = options.authSession || defaultAuthSession;
     if (
       response.status === 401 &&
-      ["invalid_session", "authentication_required", "token_expired"].includes(data.code)
+      !meta?.auth401Checked &&
+      ["invalid_session", "authentication_required", "token_expired"].includes(data.code) &&
+      isSameAccountForSessionInvalidation(response, session)
     ) {
-      await (options.authSession || defaultAuthSession)
-        ?.invalidateSession?.(data.message);
+      await session?.invalidateSession?.(data.message);
     }
     const error = new Error(
       publicChatErrorMessage(data, "请求失败，请稍后重试。"),
@@ -237,10 +314,10 @@ async function requestJson(path, options = {}) {
     if (data.upstream_status) error.upstream_status = data.upstream_status;
     if (data.error_location) error.error_location = data.error_location;
     if (data.error_log_id) error.error_log_id = data.error_log_id;
-    if (data.trace_id || response.__dengtaTraceId) error.trace_id = data.trace_id || response.__dengtaTraceId;
+    if (data.trace_id || meta?.traceId) error.trace_id = data.trace_id || meta?.traceId;
     if (data.error_fingerprint) error.error_fingerprint = data.error_fingerprint;
     if (data.error_subsystem) error.error_subsystem = data.error_subsystem;
-    if (Number.isFinite(response.__dengtaDurationMs)) error.duration_ms = response.__dengtaDurationMs;
+    if (Number.isFinite(meta?.durationMs)) error.duration_ms = meta.durationMs;
     throw error;
   }
 
@@ -337,8 +414,9 @@ export async function streamChat(
     for (const key of ["provider_code", "error_source", "provider_phase", "upstream_status", "error_location", "error_log_id", "trace_id", "error_fingerprint", "error_subsystem"]) {
       if (data[key] !== undefined) error[key] = data[key];
     }
-    if (!error.trace_id && response.__dengtaTraceId) error.trace_id = response.__dengtaTraceId;
-    if (Number.isFinite(response.__dengtaDurationMs)) error.duration_ms = response.__dengtaDurationMs;
+    const meta = getResponseMeta(response);
+    if (!error.trace_id && meta?.traceId) error.trace_id = meta.traceId;
+    if (Number.isFinite(meta?.durationMs)) error.duration_ms = meta.durationMs;
     throw error;
   }
 

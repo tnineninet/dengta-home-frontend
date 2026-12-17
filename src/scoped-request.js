@@ -32,8 +32,20 @@ export function createScopedRequestController({
   const activeControllers = new Map();
   // Map<scopeKey, Map<cacheKey, { value, expiresAt }>>
   const scopedCaches = new Map();
+  // Map<flightKey, { promise: Promise<RunResult>, slotKey: string }>
+  const inFlightCoalesced = new Map();
+
+  function resolveNowMs(nowOption) {
+    if (typeof nowOption === "function") return Number(nowOption());
+    if (nowOption !== undefined && nowOption !== null) {
+      const parsed = Number(nowOption);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return Date.now();
+  }
 
   function abortAllInFlight() {
+    inFlightCoalesced.clear();
     for (const set of activeControllers.values()) {
       for (const controller of set) {
         try {
@@ -48,6 +60,12 @@ export function createScopedRequestController({
   }
 
   function abortSlot(slotKey) {
+    const cleanSlot = String(slotKey || "");
+    for (const [flightKey, entry] of inFlightCoalesced.entries()) {
+      if (entry.slotKey === cleanSlot) {
+        inFlightCoalesced.delete(flightKey);
+      }
+    }
     const set = activeControllers.get(slotKey);
     if (!set) return;
     for (const controller of set) {
@@ -162,7 +180,7 @@ export function createScopedRequestController({
     const bucket = ensureScopeCache(normalized);
     const key = String(cacheKey || "");
     if (!key) return false;
-    const expiresAt = ttlMs > 0 ? now + ttlMs : 0;
+    const expiresAt = Number.isFinite(ttlMs) && ttlMs > 0 ? now + ttlMs : 0;
     bucket.delete(key);
     bucket.set(key, { value, expiresAt });
     while (bucket.size > maxEntriesPerScope) {
@@ -231,6 +249,65 @@ export function createScopedRequestController({
     }
   }
 
+  async function coalesce(cacheKey, taskFn, { ttlMs = 0, slotKey = "", now = Date.now } = {}) {
+    if (disposed) {
+      return { ok: false, stale: true, value: undefined, error: createScopeAbortError(), fromCache: false, coalesced: false };
+    }
+    const cleanKey = String(cacheKey || "").trim();
+    if (!cleanKey) {
+      const res = await run(taskFn, { key: slotKey });
+      return { ...res, fromCache: false, coalesced: false };
+    }
+    const capturedScope = currentScope;
+    const capturedEpoch = epoch;
+    const effectiveSlotKey = String(slotKey || `coalesce:${cleanKey}`);
+    const currentNow = resolveNowMs(now);
+    const cached = getCache(cleanKey, { scope: capturedScope, now: currentNow });
+    if (cached !== undefined) {
+      return { ok: true, stale: false, value: cached, error: null, fromCache: true, coalesced: false };
+    }
+
+    const flightKey = `${capturedScope}|${capturedEpoch}|${cleanKey}|${effectiveSlotKey}`;
+    const existing = inFlightCoalesced.get(flightKey);
+    if (existing) {
+      const shared = await existing.promise;
+      if (!isCurrent(capturedScope, capturedEpoch)) {
+        return { ok: false, stale: true, value: undefined, error: null, fromCache: false, coalesced: true };
+      }
+      return { ...shared, fromCache: false, coalesced: true };
+    }
+
+    const shouldCache = ttlMs === Infinity || (Number.isFinite(ttlMs) && ttlMs > 0);
+    const entry = { promise: null, slotKey: effectiveSlotKey };
+    entry.promise = (async () => {
+      try {
+        const result = await run(taskFn, { key: effectiveSlotKey });
+        if (
+          shouldCache &&
+          result.ok &&
+          !result.stale &&
+          result.value !== undefined &&
+          isCurrent(capturedScope, capturedEpoch)
+        ) {
+          const finishNow = resolveNowMs(now);
+          setCache(cleanKey, result.value, { scope: capturedScope, ttlMs, now: finishNow });
+        }
+        return result;
+      } finally {
+        if (inFlightCoalesced.get(flightKey) === entry) {
+          inFlightCoalesced.delete(flightKey);
+        }
+      }
+    })();
+
+    inFlightCoalesced.set(flightKey, entry);
+    const result = await entry.promise;
+    if (!isCurrent(capturedScope, capturedEpoch)) {
+      return { ok: false, stale: true, value: undefined, error: null, fromCache: false, coalesced: false };
+    }
+    return { ...result, fromCache: false, coalesced: false };
+  }
+
   function dispose() {
     disposed = true;
     epoch += 1;
@@ -248,6 +325,7 @@ export function createScopedRequestController({
     getCache,
     setCache,
     run,
+    coalesce,
     abortAllInFlight,
     abortSlot,
     dispose,
