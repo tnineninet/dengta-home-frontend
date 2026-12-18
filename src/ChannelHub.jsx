@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Link2, Loader2, MessageCircle, RefreshCw, ShieldCheck, Trash2, Unlink } from "lucide-react";
 import { apiRequest } from "./api";
+import { createScopedRequestController } from "./scoped-request.js";
 import { settingsServiceErrorMessage } from "./settings-service-errors";
 import "./channel-hub.css";
 import QQCloudConnect from "./QQCloudConnect.jsx";
@@ -53,32 +54,46 @@ function QQMemoryCandidates() {
   const [candidates, setCandidates] = useState([]);
   const [working, setWorking] = useState(false);
   const [notice, setNotice] = useState("");
+  const [scoped] = useState(() =>
+    createScopedRequestController({ initialScope: "qq-memory-candidates" }),
+  );
+  useEffect(() => {
+    scoped.activate();
+    return () => scoped.dispose();
+  }, [scoped]);
   async function refresh() {
     setWorking(true);
     setNotice("");
-    try {
-      const result = await apiRequest("/api/v2/channel-sync/qq-memory-candidates");
-      setCandidates(result.candidates || []);
-      if (!result.candidates?.length) setNotice("目前没有到期的候选记忆。");
-    } catch (error) {
-      setNotice(settingsServiceErrorMessage(error, "暂时读不到 QQ 候选记忆。"));
-    } finally {
-      setWorking(false);
+    const result = await scoped.run(
+      ({ signal }) => apiRequest("/api/v2/channel-sync/qq-memory-candidates", { signal }),
+      { key: "qq-candidates:load", replace: true },
+    );
+    if (result.stale) return;
+    if (result.ok) {
+      setCandidates(result.value?.candidates || []);
+      if (!result.value?.candidates?.length) setNotice("目前没有到期的候选记忆。");
+    } else {
+      setNotice(settingsServiceErrorMessage(result.error, "暂时读不到 QQ 候选记忆。"));
     }
+    setWorking(false);
   }
   async function decide(id, accept) {
+    const scope = scoped.getScope();
+    const epoch = scoped.getEpoch();
     setWorking(true);
     setNotice("");
     try {
       await apiRequest("/api/v2/channel-sync/qq-memory-candidates/" + encodeURIComponent(id) + "/decision", {
         method: "POST", body: JSON.stringify({ accept })
       });
+      if (!scoped.isCurrent(scope, epoch)) return;
       setCandidates((rows) => rows.filter((row) => row.id !== id));
       setNotice(accept ? "已保存到当前伴侣的长期记忆。" : "已忽略这条候选记忆。");
     } catch (error) {
+      if (!scoped.isCurrent(scope, epoch)) return;
       setNotice(settingsServiceErrorMessage(error, "处理失败，请刷新后重试。"));
     } finally {
-      setWorking(false);
+      if (scoped.isCurrent(scope, epoch)) setWorking(false);
     }
   }
   return (
@@ -97,6 +112,17 @@ function QQMemoryCandidates() {
 }
 
 export default function ChannelHub({ channel = "wechat", aiName = "伴侣", visualPreview = false }) {
+  return (
+    <ScopedChannelHub
+      key={channel}
+      channel={channel}
+      aiName={aiName}
+      visualPreview={visualPreview}
+    />
+  );
+}
+
+function ScopedChannelHub({ channel = "wechat", aiName = "伴侣", visualPreview = false }) {
   const meta = CHANNEL_META[channel] || CHANNEL_META.wechat;
   const [tab, setTab] = useState("sync");
   const [loading, setLoading] = useState(!visualPreview);
@@ -128,8 +154,24 @@ export default function ChannelHub({ channel = "wechat", aiName = "伴侣", visu
   const [bindingError, setBindingError] = useState("");
   const [bindingRemainingMs, setBindingRemainingMs] = useState(0);
   const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef(0);
+  const [scoped] = useState(() =>
+    createScopedRequestController({ initialScope: `channel:${channel}` }),
+  );
   const bindingExpired =
     Boolean(bindingCode?.code) && bindingRemainingMs <= 0;
+
+  useEffect(() => {
+    scoped.activate();
+    scoped.setScope(`channel:${channel}`);
+    return () => {
+      if (copiedTimerRef.current && typeof window !== "undefined") {
+        window.clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = 0;
+      }
+      scoped.dispose();
+    };
+  }, [channel, scoped]);
 
   const selectedSections = useMemo(() => new Set(prefs.persona_section_ids), [prefs.persona_section_ids]);
   const selectedMemories = useMemo(() => new Set(prefs.memory_ids), [prefs.memory_ids]);
@@ -146,15 +188,17 @@ export default function ChannelHub({ channel = "wechat", aiName = "伴侣", visu
   const fetchSyncProof = useCallback(async () => {
     if (visualPreview) return;
     setCheckingSync(true);
-    try {
-      const data = await apiRequest(`/api/v2/channel-sync/preview?channel=${encodeURIComponent(channel)}`);
-      if (data?.preview) setSyncProof(data.preview);
-    } catch {
-      // Older backend revision before /preview endpoint; keep graceful fallback
-    } finally {
-      setCheckingSync(false);
+    const result = await scoped.run(
+      ({ signal }) =>
+        apiRequest(`/api/v2/channel-sync/preview?channel=${encodeURIComponent(channel)}`, { signal }),
+      { key: "channel:proof", replace: true },
+    );
+    if (result.stale) return;
+    if (result.ok && result.value?.preview) {
+      setSyncProof(result.value.preview);
     }
-  }, [channel, visualPreview]);
+    setCheckingSync(false);
+  }, [channel, scoped, visualPreview]);
 
   const load = useCallback(async () => {
     if (visualPreview) {
@@ -163,27 +207,43 @@ export default function ChannelHub({ channel = "wechat", aiName = "伴侣", visu
     }
     setLoading(true);
     setError("");
-    try {
-      const [sectionData, prefsData, memoryData, bindingData, cloudData, previewData] = await Promise.all([
-        apiRequest("/api/v2/channel-sync/persona-sections"),
-        apiRequest(`/api/v2/channel-sync/preferences?channel=${encodeURIComponent(channel)}`),
-        apiRequest(`/api/v2/channel-sync/memories?channel=${encodeURIComponent(channel)}&limit=80`),
-        apiRequest(`/api/v2/channel-sync/bind/status?channel=${encodeURIComponent(channel)}`).catch(() => ({ bindings: [] })),
-        channel === "qq" ? apiRequest("/api/v2/qq-cloud").catch(() => null) : Promise.resolve(null),
-        apiRequest(`/api/v2/channel-sync/preview?channel=${encodeURIComponent(channel)}`).catch(() => null),
-      ]);
+    const result = await scoped.run(
+      ({ signal }) =>
+        Promise.all([
+          apiRequest("/api/v2/channel-sync/persona-sections", { signal }),
+          apiRequest(`/api/v2/channel-sync/preferences?channel=${encodeURIComponent(channel)}`, { signal }),
+          apiRequest(`/api/v2/channel-sync/memories?channel=${encodeURIComponent(channel)}&limit=80`, { signal }),
+          apiRequest(`/api/v2/channel-sync/bind/status?channel=${encodeURIComponent(channel)}`, { signal }).catch((err) => {
+            if (signal.aborted) throw err;
+            return { bindings: [] };
+          }),
+          channel === "qq"
+            ? apiRequest("/api/v2/qq-cloud", { signal }).catch((err) => {
+                if (signal.aborted) throw err;
+                return null;
+              })
+            : Promise.resolve(null),
+          apiRequest(`/api/v2/channel-sync/preview?channel=${encodeURIComponent(channel)}`, { signal }).catch((err) => {
+            if (signal.aborted) throw err;
+            return null;
+          }),
+        ]),
+      { key: "channel:load", replace: true },
+    );
+    if (result.stale) return;
+    if (result.ok) {
+      const [sectionData, prefsData, memoryData, bindingData, cloudData, previewData] = result.value;
       setSections(sectionData?.sections || []);
       setPrefs(normalizePrefs(prefsData?.preferences, channel));
       setMemories(memoryData?.memories || []);
       setBindings(bindingData?.bindings || []);
       if (channel === "qq") setQQCloudStatus(cloudData);
       if (previewData?.preview) setSyncProof(previewData.preview);
-    } catch (caught) {
-      setError(settingsServiceErrorMessage(caught, `${meta.label}通道暂时读不到。`));
-    } finally {
-      setLoading(false);
+    } else {
+      setError(settingsServiceErrorMessage(result.error, `${meta.label}通道暂时读不到。`));
     }
-  }, [channel, meta.label, visualPreview]);
+    setLoading(false);
+  }, [channel, meta.label, scoped, visualPreview]);
 
   useEffect(() => {
     if (visualPreview) return undefined;
@@ -212,20 +272,30 @@ export default function ChannelHub({ channel = "wechat", aiName = "伴侣", visu
   useEffect(() => {
     if (!bindingCode?.code || bindingExpired) return undefined;
     if (!bindingCode.id) return undefined;
-    const timer = window.setInterval(async () => {
-      try {
-        const data = await apiRequest(
-          `/api/v2/channel-sync/bind/status?channel=${encodeURIComponent(channel)}`
-        );
-        const next = data?.bindings || [];
-        setBindings(next);
-        if (next.some((item) => item.id === bindingCode.id && item.status === "active")) setBindingCode(null);
-      } catch {
-        // The manual refresh button remains available; keep polling.
-      }
+    const timer = window.setInterval(() => {
+      void scoped
+        .run(
+          ({ signal }) =>
+            apiRequest(
+              `/api/v2/channel-sync/bind/status?channel=${encodeURIComponent(channel)}`,
+              { signal },
+            ),
+          { key: "channel:bind-poll", replace: true },
+        )
+        .then((result) => {
+          if (result.stale || !result.ok) return;
+          const next = result.value?.bindings || [];
+          setBindings(next);
+          if (next.some((item) => item.id === bindingCode.id && item.status === "active")) {
+            setBindingCode(null);
+          }
+        });
     }, 4000);
-    return () => window.clearInterval(timer);
-  }, [bindingCode, channel, bindingExpired]);
+    return () => {
+      window.clearInterval(timer);
+      scoped.abortSlot("channel:bind-poll");
+    };
+  }, [bindingCode, channel, bindingExpired, scoped]);
 
   function updatePrefs(patch) {
     setSaved("");
@@ -263,6 +333,8 @@ export default function ChannelHub({ channel = "wechat", aiName = "伴侣", visu
       return;
     }
     if (saving) return;
+    const scope = scoped.getScope();
+    const epoch = scoped.getEpoch();
     setSaving(true);
     setSaved("");
     setError("");
@@ -285,6 +357,7 @@ export default function ChannelHub({ channel = "wechat", aiName = "伴侣", visu
           persona_section_ids: [...selected],
         }),
       });
+      if (!scoped.isCurrent(scope, epoch)) return;
       setPrefs(normalizePrefs(data?.preferences, channel));
       if (data?.sync_receipt) {
         setSyncProof(data.sync_receipt);
@@ -298,9 +371,10 @@ export default function ChannelHub({ channel = "wechat", aiName = "伴侣", visu
         void fetchSyncProof();
       }
     } catch (caught) {
+      if (!scoped.isCurrent(scope, epoch)) return;
       setError(settingsServiceErrorMessage(caught, "通道同步设置没有保存成功。"));
     } finally {
-      setSaving(false);
+      if (scoped.isCurrent(scope, epoch)) setSaving(false);
     }
   }
 
@@ -323,6 +397,8 @@ export default function ChannelHub({ channel = "wechat", aiName = "伴侣", visu
       return;
     }
     if (bindingBusy) return;
+    const scope = scoped.getScope();
+    const epoch = scoped.getEpoch();
     setBindingBusy("start");
     setBindingError("");
     try {
@@ -330,42 +406,64 @@ export default function ChannelHub({ channel = "wechat", aiName = "伴侣", visu
         method: "POST",
         body: JSON.stringify({ channel }),
       });
+      if (!scoped.isCurrent(scope, epoch)) return;
       setBindingCode({ id: data?.binding?.id, code: data?.code || "", expiresAt: data?.expires_at || "" });
       await refreshBindings();
     } catch (caught) {
+      if (!scoped.isCurrent(scope, epoch)) return;
       setBindingError(settingsServiceErrorMessage(caught, "绑定码没有生成成功。"));
     } finally {
-      setBindingBusy("");
+      if (scoped.isCurrent(scope, epoch)) setBindingBusy("");
     }
   }
 
   async function refreshBindings() {
-    const data = await apiRequest(`/api/v2/channel-sync/bind/status?channel=${encodeURIComponent(channel)}`).catch(() => null);
-    if (data) setBindings(data.bindings || []);
+    const result = await scoped.run(
+      ({ signal }) =>
+        apiRequest(`/api/v2/channel-sync/bind/status?channel=${encodeURIComponent(channel)}`, { signal }),
+      { key: "channel:bind-refresh", replace: true },
+    );
+    if (result.stale || !result.ok) return;
+    if (result.value) setBindings(result.value.bindings || []);
   }
 
   async function copyBindingCode() {
     const code = bindingCode?.code;
     if (!code || bindingExpired) return;
+    const scope = scoped.getScope();
+    const epoch = scoped.getEpoch();
     try {
       await navigator.clipboard.writeText(code);
+      if (!scoped.isCurrent(scope, epoch)) return;
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      if (copiedTimerRef.current && typeof window !== "undefined") {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = 0;
+        if (scoped.isCurrent(scope, epoch)) setCopied(false);
+      }, 1800);
     } catch {
-      setBindingError("复制失败，请长按上面的绑定码手动复制。");
+      if (scoped.isCurrent(scope, epoch)) {
+        setBindingError("复制失败，请长按上面的绑定码手动复制。");
+      }
     }
   }
 
   async function removeBinding(id) {
+    const scope = scoped.getScope();
+    const epoch = scoped.getEpoch();
     setBindingBusy(id);
     setBindingError("");
     try {
-      await apiRequest(`/api/v2/channel-sync/bind/${id}`, { method: "DELETE" });
+      await apiRequest(`/api/v2/channel-sync/bind/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!scoped.isCurrent(scope, epoch)) return;
       await refreshBindings();
     } catch (caught) {
+      if (!scoped.isCurrent(scope, epoch)) return;
       setBindingError(settingsServiceErrorMessage(caught, "绑定没有解除。"));
     } finally {
-      setBindingBusy("");
+      if (scoped.isCurrent(scope, epoch)) setBindingBusy("");
     }
   }
 

@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { apiRequest } from "./api";
+import { authSession } from "./auth-session.js";
+import { createScopedRequestController } from "./scoped-request.js";
+import { settingsSaveScope } from "./settings-save-scope.js";
 import {
   PROFILE_IDENTITY_FIELDS,
   PROFILE_STABLE_FIELDS,
@@ -8,6 +11,13 @@ import {
   hasLearnedProfileDetails,
   normalizeProfilePayload,
 } from "./companion-profile";
+
+const subscribeAuthSession = (listener) =>
+  typeof authSession?.subscribe === "function" ? authSession.subscribe(listener) : () => {};
+const getScopeKeySnapshot = () =>
+  settingsSaveScope(
+    (typeof authSession?.getSnapshot === "function" ? authSession.getSnapshot() : undefined) || {},
+  );
 
 function formatProfileTime(value) {
   if (!value) return "";
@@ -88,6 +98,31 @@ export default function CompanionProfile({
   onOpenCreativeStudio,
   visualPreview = false,
 }) {
+  const authScopeKey = useSyncExternalStore(
+    subscribeAuthSession,
+    getScopeKeySnapshot,
+    getScopeKeySnapshot,
+  );
+  const scopeKey = visualPreview ? "visual-preview" : authScopeKey;
+  return (
+    <ScopedCompanionProfile
+      key={scopeKey}
+      scopeKey={scopeKey}
+      aiName={aiName}
+      onNotice={onNotice}
+      onOpenCreativeStudio={onOpenCreativeStudio}
+      visualPreview={visualPreview}
+    />
+  );
+}
+
+function ScopedCompanionProfile({
+  scopeKey,
+  aiName = "伴侣",
+  onNotice,
+  onOpenCreativeStudio,
+  visualPreview = false,
+}) {
   const [payload, setPayload] = useState(() =>
     visualPreview ? PREVIEW_PROFILE_PAYLOAD : normalizeProfilePayload(),
   );
@@ -98,6 +133,16 @@ export default function CompanionProfile({
   const [busyAction, setBusyAction] = useState("");
   const [expandedVersion, setExpandedVersion] = useState(null);
   const [restoreCandidate, setRestoreCandidate] = useState(null);
+  const [scoped] = useState(() =>
+    createScopedRequestController({ initialScope: scopeKey }),
+  );
+
+  useEffect(() => {
+    scoped.activate();
+    return () => {
+      scoped.dispose();
+    };
+  }, [scoped]);
 
   const loadProfile = useCallback(async ({ silent = false } = {}) => {
     if (visualPreview) {
@@ -106,15 +151,18 @@ export default function CompanionProfile({
     }
     if (!silent) setLoading(true);
     setError("");
-    try {
-      const data = await apiRequest("/api/v2/companion-profile");
-      setPayload(normalizeProfilePayload(data));
-    } catch (loadError) {
-      setError(loadError.message);
-    } finally {
-      if (!silent) setLoading(false);
+    const result = await scoped.run(
+      ({ signal }) => apiRequest("/api/v2/companion-profile", { signal }),
+      { key: "profile:load", replace: true },
+    );
+    if (result.stale) return;
+    if (result.ok) {
+      setPayload(normalizeProfilePayload(result.value));
+    } else {
+      setError(result.error?.message || "角色档案读取失败。");
     }
-  }, [visualPreview]);
+    setLoading(false);
+  }, [scoped, visualPreview]);
 
   async function triggerProfileRefresh() {
     if (visualPreview) {
@@ -122,6 +170,8 @@ export default function CompanionProfile({
       return;
     }
     if (refreshing || loading) return;
+    const scope = scoped.getScope();
+    const epoch = scoped.getEpoch();
     setRefreshing(true);
     setRefreshStatus("");
     setError("");
@@ -131,6 +181,7 @@ export default function CompanionProfile({
         body: JSON.stringify({}),
         timeoutMs: 90_000,
       });
+      if (!scoped.isCurrent(scope, epoch)) return;
       setPayload(normalizeProfilePayload(data));
       if (data?.updated) {
         const msg = `已根据最新 ${data.message_count || ""} 条聊天记录整理出档案 v${data.version || ""}！`;
@@ -148,6 +199,7 @@ export default function CompanionProfile({
         onNotice?.(msg);
       }
     } catch (refreshError) {
+      if (!scoped.isCurrent(scope, epoch)) return;
       if (refreshError?.status === 404) {
         setRefreshStatus("当前连接的后端尚未升级即时整理接口（POST /api/v2/companion-profile/refresh），已改为重新读取云端版本。");
         await loadProfile({ silent: true });
@@ -155,29 +207,21 @@ export default function CompanionProfile({
         setRefreshStatus(refreshError?.message || "整理档案暂时未完成，请稍后重试。");
       }
     } finally {
-      setRefreshing(false);
+      if (scoped.isCurrent(scope, epoch)) setRefreshing(false);
     }
   }
 
   useEffect(() => {
     if (visualPreview) return undefined;
-    let cancelled = false;
-    apiRequest("/api/v2/companion-profile")
-      .then((data) => {
-        if (!cancelled) setPayload(normalizeProfilePayload(data));
-      })
-      .catch((loadError) => {
-        if (!cancelled) setError(loadError.message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [visualPreview]);
+    // Initial profile load on mount/scope switch; superseded requests are aborted via scoped.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadProfile();
+    return undefined;
+  }, [loadProfile, visualPreview]);
 
   async function confirmIdentity(proposal) {
+    const scope = scoped.getScope();
+    const epoch = scoped.getEpoch();
     setBusyAction(`identity:${proposal.id}`);
     try {
       await apiRequest("/api/v2/companion-profile/identity/confirm", {
@@ -187,17 +231,23 @@ export default function CompanionProfile({
           client_action_id: createProfileActionId(),
         }),
       });
+      if (!scoped.isCurrent(scope, epoch)) return;
       await loadProfile({ silent: true });
+      if (!scoped.isCurrent(scope, epoch)) return;
       onNotice?.(`已把“${proposal.proposed_value}”写进角色档案。`);
     } catch (actionError) {
+      if (!scoped.isCurrent(scope, epoch)) return;
       await loadProfile({ silent: true });
+      if (!scoped.isCurrent(scope, epoch)) return;
       onNotice?.(actionError.message);
     } finally {
-      setBusyAction("");
+      if (scoped.isCurrent(scope, epoch)) setBusyAction("");
     }
   }
 
   async function restoreVersion(version) {
+    const scope = scoped.getScope();
+    const epoch = scoped.getEpoch();
     setBusyAction(`restore:${version}`);
     try {
       await apiRequest(
@@ -209,14 +259,18 @@ export default function CompanionProfile({
           }),
         },
       );
+      if (!scoped.isCurrent(scope, epoch)) return;
       await loadProfile({ silent: true });
+      if (!scoped.isCurrent(scope, epoch)) return;
       setRestoreCandidate(null);
       onNotice?.(`已恢复角色档案版本 ${version}，原版本仍保留在历史里。`);
     } catch (actionError) {
+      if (!scoped.isCurrent(scope, epoch)) return;
       await loadProfile({ silent: true });
+      if (!scoped.isCurrent(scope, epoch)) return;
       onNotice?.(actionError.message);
     } finally {
-      setBusyAction("");
+      if (scoped.isCurrent(scope, epoch)) setBusyAction("");
     }
   }
 

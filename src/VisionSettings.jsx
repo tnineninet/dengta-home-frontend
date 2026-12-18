@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "./api";
+import { createScopedRequestController } from "./scoped-request.js";
 
 const EMPTY_PROFILE = {
   configured: false,
@@ -29,19 +30,32 @@ export default function VisionSettings() {
   const [busy, setBusy] = useState("");
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
+  const [scoped] = useState(() =>
+    createScopedRequestController({ initialScope: "vision-settings" }),
+  );
+
+  useEffect(() => {
+    scoped.activate();
+    return () => {
+      scoped.dispose();
+    };
+  }, [scoped]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
-    try {
-      const data = await apiRequest("/api/v2/vision-provider");
-      setProfile({ ...EMPTY_PROFILE, ...(data?.profile || {}) });
-    } catch (cause) {
-      setError(cause?.message || "视觉接口设置读取失败。");
-    } finally {
-      setLoading(false);
+    const result = await scoped.run(
+      ({ signal }) => apiRequest("/api/v2/vision-provider", { signal }),
+      { key: "vision:load", replace: true },
+    );
+    if (result.stale) return;
+    if (result.ok) {
+      setProfile({ ...EMPTY_PROFILE, ...(result.value?.profile || {}) });
+    } else {
+      setError(result.error?.message || "视觉接口设置读取失败。");
     }
-  }, []);
+    setLoading(false);
+  }, [scoped]);
 
   useEffect(() => {
     // Loading on mount is intentional; the API state is initialized after this render.
@@ -54,6 +68,8 @@ export default function VisionSettings() {
   }
 
   async function save() {
+    const scope = scoped.getScope();
+    const epoch = scoped.getEpoch();
     setBusy("save");
     setFeedback("");
     setError("");
@@ -69,28 +85,34 @@ export default function VisionSettings() {
           ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
         }),
       });
+      if (!scoped.isCurrent(scope, epoch)) return;
       setProfile({ ...EMPTY_PROFILE, ...(data?.profile || {}) });
       setApiKey("");
       setFeedback("视觉接口设置已保存。");
     } catch (cause) {
+      if (!scoped.isCurrent(scope, epoch)) return;
       setError(cause?.message || "保存失败。");
     } finally {
-      setBusy("");
+      if (scoped.isCurrent(scope, epoch)) setBusy("");
     }
   }
 
   async function test() {
+    const scope = scoped.getScope();
+    const epoch = scoped.getEpoch();
     setBusy("test");
     setFeedback("");
     setError("");
     try {
       const data = await apiRequest("/api/v2/vision-provider/test", { method: "POST" });
+      if (!scoped.isCurrent(scope, epoch)) return;
       setFeedback(data?.message || (data?.ok ? "视觉接口已连通。" : "视觉接口未连通。"));
       await load();
     } catch (cause) {
+      if (!scoped.isCurrent(scope, epoch)) return;
       setError(cause?.message || "测试失败。");
     } finally {
-      setBusy("");
+      if (scoped.isCurrent(scope, epoch)) setBusy("");
     }
   }
 
