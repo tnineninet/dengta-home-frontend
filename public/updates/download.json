@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "latest": {
-    "version_code": 332,
-    "version": "2.13.74",
-    "apk_url": "https://www.dengtahome.com/downloads/DengTa-2.13.74.apk",
-    "sha256": "bf6df3c8d27a665d72747e2ea4b89ab9b1de1a2c5a33003e97a6ff18efa29e70",
-    "size_bytes": 43643972,
-    "published_at": "2026-12-13T14:52:00.000Z",
+    "version_code": 333,
+    "version": "2.13.75",
+    "apk_url": "https://www.dengtahome.com/downloads/DengTa-2.13.75.apk",
+    "sha256": "90a2c738fb57a93a437b5b65c5918ed5bb18266586e5a699325cae9ab34202f4",
+    "size_bytes": 43661437,
+    "published_at": "2026-12-18T07:53:36.000Z",
     "notes": [
-      "新增 Live 实时语音通话模式：支持边生成边逐句发声、随时打断（Barge-in）、免手连续对话，以及停顿容忍与柔和语速调节（默认 0.95x）",
-      "内置免费微软神经语音（免配置 API Key 开箱可用），提供 9 款自然中文音色并按角色自动匹配，大幅提升语音陪伴体验",
-      "语音识别全链路降延迟与稳定性升级：16kHz 单声道低码率采集、实时电平表与静音拦截、Whisper 幻觉清洗、HerVoice 自动保活、内置语音 MCP 教程及桌面/移动端布局修复"
+      "流畅度与移动端体验全面升级：新增轻快流畅模式（移动端默认零模糊高帧率、低耗电）、核心 10 项简洁侧边栏与折叠实验室入口，全面修复手机白天/夜间输入框及语音按钮对比度",
+      "Live 实时语音与离线韧性加固：免手通话自动 Screen Wake Lock 防息屏、修复 iOS/移动端音频中断与切回自动重连、新增离线状态提示及 Service Worker 离线兜底页与缓存隔离",
+      "全栈安全、省流与跨伴侣隔离升级：服务端全量启用 SSE 安全 HTTP Gzip 压缩、R2 永久签名音频代理、有界查询与严格 IPv6 SSRF 防护；前端补齐伴侣档案/视觉设置/通道中心切换取消与跨伴侣零串扰"
     ]
   }
 }
